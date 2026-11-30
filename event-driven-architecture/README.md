@@ -2,7 +2,7 @@
 
 Runnable examples for **Chapter 5 - Event-Driven Architecture** of the **Information Systems Design and Big Data** course (Polytechnic University of Bari). The laboratories follow the slides and use a compact **Hexagonal (Ports & Adapters)** structure wherever appropriate.
 
-**Six independent laboratories** are organized into two complementary tracks: **Kafka and CDC integration**, then **current-state versus event-sourced persistence**. Each has its own `README.md`, `Makefile`, Docker Compose stack and runnable examples.
+**Seven independent laboratories** progress from **Kafka/CDC transport** to **Event Sourcing**, **Saga Choreography vs. Orchestration**, and finally **Kafka/MongoDB CQRS**. Each has its own `README.md`, `Makefile`, Docker Compose stack and runnable examples.
 
 The **DDD Aggregates and Domain Events** example remains in [Chapter 4 - Microservices Coordination and Orchestration](../microservices-coordination-and-orchestration/ddd-aggregates/). Chapter 5 builds on those aggregate boundaries but does **not** move the Chapter 4 lab into this folder.
 
@@ -14,8 +14,9 @@ The **DDD Aggregates and Domain Events** example remains in [Chapter 4 - Microse
 | 2 | [`cdc-debezium-rabbitmq/`](cdc-debezium-rabbitmq/) | PostgreSQL WAL, Debezium raw CDC vs Outbox Integration Events, Kafka-to-RabbitMQ bridge, SQLite Audit Inbox and DLQ | **CDC with PostgreSQL, Debezium and Kafka** (slide 5) |
 | 3 | [`aggregate-only/`](aggregate-only/) | `Order` invariants, PostgreSQL current-state storage and atomic optimistic version check | **The Trouble with Traditional Persistence** (slide 8) |
 | 4 | [`event-sourced-orders/`](event-sourced-orders/) | One Order Service, Python `eventsourcing` library, snapshots, history replay and version checks | **Aggregate-Only vs Event-Sourced Order** (slide 23) |
-| 5 | [`event-sourced-saga-orchestration/`](event-sourced-saga-orchestration/) | Event-sourced Saga Orchestrator and participants, four PostgreSQL databases, atomic Outbox/Inbox | **Sagas and Event Sourcing** (slides 24–30) |
-| 6 | [`event-sourced-cqrs-query-service/`](event-sourced-cqrs-query-service/) | External **Order History Service**; `findOrder` via API Composition versus CQRS, **MongoDB read model + Kafka streaming** | **CQRS and Query-Only Services** (slides 31–43) |
+| 5 | [`event-sourced-saga-choreography/`](event-sourced-saga-choreography/) | Saga **Choreography**, no orchestrator: participants react to Integration Events; local PostgreSQL Event Stores, Inbox/Outbox, compensation | **Event Sourcing with Choreography** (slide 25) |
+| 6 | [`event-sourced-saga-orchestration/`](event-sourced-saga-orchestration/) | Event-sourced Saga **Orchestrator and participants**, four PostgreSQL databases, atomic Outbox/Inbox; optional `SagaReplyRequestedEvent` publisher demo | **Sagas and Event Sourcing** (slides 26–30) |
+| 7 | [`event-sourced-cqrs-query-service/`](event-sourced-cqrs-query-service/) | External **Order History Service**; `findOrder` via API Composition versus CQRS, **MongoDB read model + Kafka streaming** | **CQRS and Query-Only Services** (slides 31–43) |
 
 **Additional example within the Event-Sourced Orders lab:** [`PostgreSQL vs MongoDB Idempotency`](event-sourced-orders/IDEMPOTENCY_POSTGRES_MONGODB.md). It complements **Idempotent Message Processing** (slide 19) and runs as part of the Event-Sourced Orders lab.
 
@@ -31,12 +32,13 @@ All commands below run **inside the corresponding example directory**. Read each
 | [CDC / Debezium](cdc-debezium-rabbitmq/) | `make up`, `make register`, `make create` | [Adminer :8084](http://localhost:8084), [Kafka UI :8086](http://localhost:8086), [RabbitMQ :15675](http://localhost:15675) | PostgreSQL tables `orders` and `outbox_events`, then Audit SQLite using `make audit` |
 | [Aggregate-Only](aggregate-only/) | `make up`, `make demo` | Swagger [ :8101/docs](http://localhost:8101/docs); optional [Adminer :8181](http://localhost:8181) | Current-state `orders` and `order_line_items` |
 | [Event-Sourced Orders](event-sourced-orders/) | `make up`, `make demo` | Swagger [ :8102/docs](http://localhost:8102/docs); optional [Adminer :8182](http://localhost:8182) | `orderapplication_events`, `orderapplication_snapshots`, `order_head` |
-| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` | [RabbitMQ :15683](http://localhost:15683); optional [Adminer :8183](http://localhost:8183) | Four independent PostgreSQL Event Stores (`events`, `aggregate_heads`, `inbox`, `outbox`) |
+| [Event-Sourced Choreography](event-sourced-saga-choreography/) | `make up`, `make demo-happy` | [RabbitMQ :15685](http://localhost:15685); optional [Adminer :8185](http://localhost:8185) | Three PostgreSQL Event Stores; Integration Events, Inbox/Outbox, compensation; **no orchestrator** |
+| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` (then `make demo-reply-pseudo-event` for slide 28) | [RabbitMQ :15683](http://localhost:15683); optional [Adminer :8183](http://localhost:8183) | Four independent PostgreSQL Event Stores (`events`, `aggregate_heads`, `inbox`, `outbox`) |
 | [Saga + CQRS Order History](event-sourced-cqrs-query-service/) | `make up`, `make demo-comparison` | [Kafka UI :8087](http://localhost:8087); optional [Adminer :8184](http://localhost:8184) | Four source PostgreSQL stores via Adminer; **MongoDB** via `make inspect-query` / Compass |
 
-**Adminer launch:** the Aggregate-Only and Event-Sourced Orders examples use `docker compose up -d adminer` after `make up`; the Saga and CQRS examples provide **`make adminer`**. CDC starts Adminer with `make up`. Inside the Adminer login screen, use the **Compose database service name** (`db`, `postgres`, `order-db`, etc.) as Server, **not `localhost`**. Adminer does **not** browse MongoDB.
+**Adminer launch:** the Aggregate-Only and Event-Sourced Orders examples use `docker compose up -d adminer` after `make up`; the Choreography, Saga and CQRS examples provide **`make adminer`**. CDC starts Adminer with `make up`. Inside the Adminer login screen, use the **Compose database service name** (`db`, `postgres`, `order-db`, etc.) as Server, **not `localhost`**. Adminer does **not** browse MongoDB.
 
-**Event Sourcing library choice:** [`event-sourced-orders/`](event-sourced-orders/) uses Python **`eventsourcing` 9.x**, whose `Aggregate` and `@event` decorator encapsulate the concepts taught as `process()` and `apply()`. The Saga/CQRS labs instead use a **small explicit PostgreSQL Event Store with `psycopg`** so that participants' `process(command)` and `apply(event)`, per-service Inbox/Outbox and Saga coordination can be inspected directly in code. The different implementations are intentional; neither framework is a prerequisite for the other.
+**Event Sourcing library choice:** [`event-sourced-orders/`](event-sourced-orders/) uses Python **`eventsourcing` 9.x**, whose `Aggregate` and `@event` decorator encapsulate the concepts taught as `process()` and `apply()`. The Choreography/Saga/CQRS labs instead use a **small explicit PostgreSQL Event Store with `psycopg`** so that participants' `process(command)` and `apply(event)`, per-service Inbox/Outbox and Saga coordination can be inspected directly in code. The different implementations are intentional; neither framework is a prerequisite for the other.
 
 ## How the examples fit together
 
@@ -46,9 +48,11 @@ All commands below run **inside the corresponding example directory**. Read each
 
 **Lab 4: Event-Sourced persistence.** Use the *same kind of Order operations*, but reconstruct state from events instead of loading current-state rows. The example includes snapshots, a historical read, an expected-version conflict, and a separate idempotency comparison using PostgreSQL and MongoDB.
 
-**Lab 5: Event-sourced Saga.** Four services, each with an independent PostgreSQL Event Store: Order, Accounting, Kitchen, and Saga Orchestrator. RabbitMQ carries commands and replies; **dedicated participant Saga handlers translate broker requests into typed local Aggregate commands**, while event-sourced Saga events and local Outbox/Inbox records enable recovery and safe duplicate deliveries. The explicit SQL implementation makes the course slides' `process()`/`apply()` mechanics visible.
+**Lab 5: Event-Sourced Saga Choreography.** Three independent services—Order, Accounting and Kitchen—subscribe to integration events and trigger local commands on their own Event-Sourced Aggregates. No central Saga Orchestrator exists. `make demo-happy`, `make demo-compensation`, `make demo-duplicate` and `make demo-recovery` demonstrate distributed coordination, compensation, deduplication and durable queues.
 
-**Lab 6: Event-Sourced Order History Service (CQRS, Kafka and MongoDB).** This includes the full Lab 5 workflow and adds an external Order History Service with **its own MongoDB**, receiving business Integration Events from a **Kafka topic** via a reliable RabbitMQ-to-Kafka bridge. Compare `/find-order/{id}/composition` (three live HTTP calls per request) with `/find-order/{id}/cqrs` (one MongoDB document read); `/order-history/{id}` shows a projected event timeline. `make demo-outage` illustrates API Composition's availability problem. `make rebuild-projection` resets the **Kafka consumer group's offsets** to the earliest retained records and reconstructs MongoDB. No circuit breaker is implemented; those mitigations were covered earlier.
+**Lab 6: Event-sourced Saga Orchestration.** Four services, each with an independent PostgreSQL Event Store: Order, Accounting, Kitchen, and Saga Orchestrator. RabbitMQ carries commands and replies; **dedicated participant Saga handlers translate broker requests into typed local Aggregate commands**, while event-sourced Saga events and local Outbox/Inbox records enable recovery and safe duplicate deliveries. **`make demo-reply-pseudo-event`** adds Richardson's optional slide-28 technique: Accounting records `SagaReplyRequestedEvent` in its own Event Store and a restartable event subscriber publishes the reply; normal demos keep the Transactional Outbox. The explicit SQL implementation makes the course slides' `process()`/`apply()` mechanics visible.
+
+**Lab 7: Event-Sourced Order History Service (CQRS, Kafka and MongoDB).** This includes the full Lab 6 orchestration workflow and adds an external Order History Service with **its own MongoDB**, receiving business Integration Events from a **Kafka topic** via a reliable RabbitMQ-to-Kafka bridge. Compare `/find-order/{id}/composition` (three live HTTP calls per request) with `/find-order/{id}/cqrs` (one MongoDB document read); `/order-history/{id}` shows a projected event timeline. `make demo-outage` illustrates API Composition's availability problem. `make rebuild-projection` resets the **Kafka consumer group's offsets** to the earliest retained records and reconstructs MongoDB. No circuit breaker is implemented; those mitigations were covered earlier.
 
 ## Architecture: Kafka and CDC integration
 
@@ -108,7 +112,7 @@ The MongoDB example in lab 4 illustrates **atomic, single-document message dedup
 - **Outbox/Inbox versus Event Sourcing:** atomic Outbox recording and consumer deduplication improve messaging reliability. Event Sourcing instead makes **domain-event history** authoritative for the aggregate state.
 - **Expected-version checks versus idempotency:** version checks detect concurrent writes to an aggregate. Persistent message IDs suppress duplicate effects from repeated deliveries. These are distinct safeguards.
 - **Snapshots and projections:** snapshots optimize event replay; projections are derived query models, not replacements for the authoritative Event Store.
-- **NoSQL scope:** MongoDB appears in lab 4 for a bounded idempotency example, and in lab 6 as the **Order History read model**. It is **not** an authoritative Event Store in either case. The separate Kafka/CDC stack does not use MongoDB.
+- **NoSQL scope:** MongoDB appears in lab 4 for a bounded idempotency example, and in lab 7 as the **Order History read model**. It is **not** an authoritative Event Store in either case. The separate Kafka/CDC stack does not use MongoDB.
 
 ## Getting started
 
@@ -181,7 +185,21 @@ make down
 
 The Event-Sourced demo shows historical version retrieval and an expected-version conflict. The *separate* Inbox demonstrations deliver two message IDs twice each, verifying that only two business effects persist.
 
-### Lab 5 - Event-Sourced Saga Orchestration
+### Lab 5 - Event-Sourced Saga Choreography
+
+```bash
+cd ../event-sourced-saga-choreography
+make up
+make demo-happy
+make demo-compensation
+make demo-duplicate
+make adminer
+make down
+```
+
+Adminer: <http://localhost:8185> (PostgreSQL, `demo`/`demo`, database `events`, server `order-db`, `accounting-db` or `kitchen-db`). RabbitMQ Management: <http://localhost:15685> (`lab`/`lab`). No orchestrator exists. See the [guided README](event-sourced-saga-choreography/README.md) for per-event triggers and SQL tables.
+
+### Lab 6 - Event-Sourced Saga Orchestration
 
 ```bash
 cd ../event-sourced-saga-orchestration
@@ -192,7 +210,7 @@ make inspect-saga
 make down
 ```
 
-### Lab 6 - Order History Service (Kafka + MongoDB CQRS)
+### Lab 7 - Order History Service (Kafka + MongoDB CQRS)
 
 ```bash
 cd ../event-sourced-cqrs-query-service
@@ -203,7 +221,7 @@ make rebuild-projection
 make down
 ```
 
-The **Order History Service** is externally available at <http://localhost:8215/docs>. It owns an independent **MongoDB read model**; the other services retain their four PostgreSQL Event Stores. Kafka UI is at <http://localhost:8087>. The demo compares three live internal HTTP calls with one local MongoDB document query, and exposes a projected business-event timeline. Run one of Labs 5 or 6 at a time because their demo host ports overlap.
+The **Order History Service** is externally available at <http://localhost:8215/docs>. It owns an independent **MongoDB read model**; the other services retain their four PostgreSQL Event Stores. Kafka UI is at <http://localhost:8087>. The demo compares three live internal HTTP calls with one local MongoDB document query, and exposes a projected business-event timeline. Run Labs 6 and 7 separately because their Order, Accounting, Kitchen and Orchestrator host ports overlap. Lab 5 is also standalone and has its own ports.
 
 ## What to observe
 
@@ -213,7 +231,8 @@ The **Order History Service** is externally available at <http://localhost:8215/
 4. Aggregate-Only stores the latest `orders` / `order_line_items` state with a numeric version.
 5. Event-Sourced Orders stores **versioned append-only events**; snapshots and the SQL projection are derived artifacts.
 6. PostgreSQL and MongoDB implement idempotency through **different local atomicity boundaries**.
-7. The external Order History Service uses **Kafka event streaming** to project a MongoDB read model while RabbitMQ still coordinates the Saga.
+7. **Saga Choreography** distributes workflow decisions among event handlers; **Saga Orchestration** records workflow state in a separate Event-Sourced Saga Orchestrator.
+8. The external Order History Service uses **Kafka event streaming** to project a MongoDB read model while RabbitMQ still coordinates the Saga.
 
 ## Hexagonal Architecture: Domain, Application, Ports and Adapters
 
@@ -223,6 +242,9 @@ The **Order History Service** is externally available at <http://localhost:8215/
 | CDC / Debezium | `app/domain/`, `app/application/`, `bridge/application/` | `app/ports/storage.py`, `app/adapters/outbound/postgres_store.py`, bridge publisher port and RabbitMQ adapter | FastAPI plus Kafka bridge and Audit consumer |
 | Aggregate-Only | `app/domain/`, `app/application/` | Repository / Unit of Work ports and SQLAlchemy adapters | FastAPI adapter in `app/adapters/inbound/` |
 | Event-Sourced Orders | `app/domain/`, `app/application/` | `OrderStore` and MessageInbox ports; Event Store, PostgreSQL Inbox and MongoDB Inbox adapters | FastAPI adapter and standalone idempotency demo |
+| Saga Choreography | `lab/domain.py`, `lab/application.py`, `lab/choreography_handlers.py` | Explicit Event Store with Inbox/Outbox in `lab/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
+| Saga Orchestration | `lab/domain.py`, `lab/application.py`, `lab/saga_handlers.py`, `lab/orchestration.py` | Four independent Event Stores with Inbox/Outbox | FastAPI, Saga commands and reply consumers |
+| CQRS Order History | Orchestrated write side plus projection logic in `lab/projection_rules.py` | Kafka bridge and MongoDB read model | Comparison and History HTTP query APIs |
 
 **Pragmatic exception:** the Event-Sourced aggregate uses the Python `eventsourcing` library's base class and event decorator. This is documented in its own README rather than hidden behind a claim of fully framework-independent domain code.
 

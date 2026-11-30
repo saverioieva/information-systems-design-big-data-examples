@@ -1,10 +1,12 @@
-"""Application layer: transactional Event Store + Aggregate decisions + Saga reply intent.
+"""Application layer: Event Store Aggregate commands and reliable Saga replies.
 
-This coordinates the domain's process(command) with reliable Inbox/Outbox storage.
-Neither the domain nor the Aggregate knows RabbitMQ routing keys or reply messages.
+Default: reply in Transactional Outbox. Optional lecture demo: persist a
+SagaReplyRequestedEvent in the same participant stream. Both keep Inbox atomic.
+Neither the domain nor the Aggregate interprets broker transport envelopes.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Callable
 
 from lab.domain import Decision, DomainCommand, process
@@ -15,10 +17,16 @@ if TYPE_CHECKING:
 
 
 class AggregateApplicationService:
-    def __init__(self, store: EventStore, role: str, aggregate_type: str):
+    def __init__(self, store: EventStore, role: str, aggregate_type: str,
+                 reply_mode: str | None = None):
         self.store = store
         self.role = role
         self.aggregate_type = aggregate_type
+        # Outbox is the default in all laboratories, including CQRS. The
+        # alternative is opt-in for this lecture's pseudo-event demonstration.
+        self.reply_mode = reply_mode or os.getenv("SAGA_REPLY_MODE", "outbox")
+        if self.reply_mode not in ("outbox", "pseudo-event"):
+            raise ValueError(f"Unknown SAGA_REPLY_MODE: {self.reply_mode}")
 
     def execute(self, command: DomainCommand, *, message_id: str | None,
                 reply_for: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -27,12 +35,18 @@ class AggregateApplicationService:
             decision = process(command, state)
             if reply_for is not None:
                 reply = reply_for(state)
-                # SagaReplyRequested is a technical pseudo-event; NOT an aggregate
-                # business decision. A valid already-satisfied command still replies.
-                decision.events.append(("SagaReplyRequested", {
-                    "reply_id": reply["message_id"], "reply_type": reply["type"],
-                }))
-                decision.messages.append(reply)
+                if self.reply_mode == "outbox":
+                    # Default: reply intent is atomically saved in Outbox.
+                    decision.messages.append(reply)
+                else:
+                    # Richardson's alternate technique: persist a technical
+                    # reply intent in the participant's own event stream.
+                    # An independent Event Store subscriber publishes it later.
+                    # This remains durable even for no-op domain commands.
+                    decision.events.append(("SagaReplyRequestedEvent", {
+                        "causation_message_id": message_id,
+                        "reply": reply,
+                    }))
             if messages_for is not None:
                 decision.messages.extend(messages_for(decision))
             return decision

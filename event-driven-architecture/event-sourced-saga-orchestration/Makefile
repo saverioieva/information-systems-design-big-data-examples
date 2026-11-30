@@ -1,4 +1,4 @@
-.PHONY: adminer up down reset logs test demo-happy demo-compensation demo-recovery inspect inspect-order inspect-accounting inspect-kitchen inspect-saga
+.PHONY: adminer up down reset logs test demo-happy demo-compensation demo-recovery demo-reply-pseudo-event inspect inspect-order inspect-accounting inspect-kitchen inspect-saga
 up:
 	docker compose up -d --build --wait order accounting kitchen orchestrator
 
@@ -32,6 +32,31 @@ demo-recovery:
 	 docker compose restart orchestrator; \
 	 docker compose start accounting; \
 	 docker compose run --rm --no-deps demo --scenario show-last
+
+# Slide 28: pause the pseudo-event publisher AFTER commands can be persisted,
+# prove the Saga waits, then restart Accounting and drain the Event Store.
+# A trap returns Accounting to the default Outbox strategy even on failure.
+demo-reply-pseudo-event: up
+	@set -eu; \
+	 trap 'docker compose up -d --force-recreate --no-deps --wait accounting >/dev/null' EXIT; \
+	 echo 'Step 1: Accounting uses pseudo-events; reply publisher intentionally paused'; \
+	 ACCOUNTING_REPLY_MODE=pseudo-event ACCOUNTING_PSEUDO_REPLY_PUBLISHER_ENABLED=0 \
+	   docker compose up -d --force-recreate --no-deps --wait accounting; \
+	 docker compose run --rm --no-deps --build demo --scenario pseudo-start; \
+	 echo 'Step 2: recreate Accounting with its Event Store reply publisher enabled'; \
+	 ACCOUNTING_REPLY_MODE=pseudo-event ACCOUNTING_PSEUDO_REPLY_PUBLISHER_ENABLED=1 \
+	   docker compose up -d --force-recreate --no-deps --wait accounting; \
+	 docker compose run --rm --no-deps demo --scenario pseudo-finish; \
+	 echo 'Step 3: inspect the persisted pseudo-events and publishing checkpoints'; \
+	 docker compose exec -T accounting-db psql -U demo -d events -c \
+	   "SELECT e.aggregate_id,e.version,e.event_type, \
+	       e.payload->>'causation_message_id' AS incoming_message_id, \
+	       e.payload->'reply'->>'message_id' AS outgoing_reply_id, \
+	       p.published_at FROM events e \
+	       LEFT JOIN saga_reply_publications p ON p.event_id=e.event_id \
+	       WHERE e.event_type='SagaReplyRequestedEvent' \
+	       ORDER BY e.occurred_at DESC,e.version DESC LIMIT 12"; \
+	 echo 'Accounting is now being restored to default Outbox mode.'
 
 inspect:
 	@for service in order accounting kitchen orchestrator; do docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; done

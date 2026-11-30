@@ -90,21 +90,21 @@ def test_aggregate_process_does_not_generate_transport_messages():
     assert process(PrepareTicket("o1", "r", True), evolve("kitchen", [])).events[0][0] == "TicketRejected"
 
 
-def test_accounting_handler_translates_saga_message_and_creates_reply_pseudo_event():
+def test_accounting_handler_translates_saga_message_and_records_outbox_reply():
     store = FakeEventStore()
     cmd = message("command.account.authorize", "o1", {"amount": 20, "reject": False})
     assert handle_delivery(store, "accounting", cmd)
     assert store.calls[0][:3] == ("accounting", "AccountAuthorization", "o1")
-    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized", "SagaReplyRequested"]
+    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
     assert store.outbox[-1]["type"] == "reply.account.authorized"
     assert handle_delivery(store, "accounting", cmd) is False
-    assert len(store.histories["o1"]) == 2
+    assert len(store.histories["o1"]) == 1
     # Another, distinct command delivery can trigger a reply with no state change.
     cmd2 = message("command.account.authorize", "o1", {"amount": 20}, seed="new")
     assert handle_delivery(store, "accounting", cmd2)
-    assert [x["type"] for x in store.histories["o1"]] == [
-        "AccountAuthorized", "SagaReplyRequested", "SagaReplyRequested",
-    ]
+    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
+    assert [m["type"] for m in store.outbox] == ["reply.account.authorized"] * 2
+    assert store.outbox[0]["message_id"] != store.outbox[1]["message_id"]
 
 
 def test_kitchen_handler_reply_uses_existing_ticket_decision():
@@ -116,7 +116,7 @@ def test_kitchen_handler_reply_uses_existing_ticket_decision():
     repeated = message("command.kitchen.prepare", "o1", {"reject": False}, seed="new")
     handle_delivery(store, "kitchen", repeated)
     assert store.outbox[-1]["type"] == "reply.kitchen.rejected"
-    assert len(store.histories["o1"]) == 3
+    assert len(store.histories["o1"]) == 1
 
 
 def test_order_handler_cannot_bypass_aggregate_invariants():
@@ -155,9 +155,8 @@ def test_order_replay_is_independent_of_read_database():
     state = evolve("order", recorded([
         ("OrderCreated", {"order_id": "o1", "consumer_id": "c", "restaurant_id": "r", "total": 12}),
         ("OrderApproved", {"order_id": "o1"}),
-        ("SagaReplyRequested", {"reply_type": "reply.order.approved"}),
     ]))
-    assert state["status"] == "APPROVED" and state["version"] == 3
+    assert state["status"] == "APPROVED" and state["version"] == 2
 
 
 @pytest.mark.parametrize("reject, expected_status, saga_status, payment_status", [

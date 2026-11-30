@@ -1,4 +1,4 @@
-"""Application layer: transactional Event Store + Aggregate decisions + Saga reply intent.
+"""Application layer: transactional Event Store + Aggregate decisions + Saga reply Outbox.
 
 This coordinates the domain's process(command) with reliable Inbox/Outbox storage.
 Neither the domain nor the Aggregate knows RabbitMQ routing keys or reply messages.
@@ -27,11 +27,10 @@ class AggregateApplicationService:
             decision = process(command, state)
             if reply_for is not None:
                 reply = reply_for(state)
-                # SagaReplyRequested is a technical pseudo-event; NOT an aggregate
-                # business decision. A valid already-satisfied command still replies.
-                decision.events.append(("SagaReplyRequested", {
-                    "reply_id": reply["message_id"], "reply_type": reply["type"],
-                }))
+                # Outbox-only strategy: the participant records a reply intent
+                # atomically, without introducing a technical pseudo-event into
+                # the authoritative domain Aggregate stream. This also works
+                # when the command produces no new business event.
                 decision.messages.append(reply)
             if messages_for is not None:
                 decision.messages.extend(messages_for(decision))

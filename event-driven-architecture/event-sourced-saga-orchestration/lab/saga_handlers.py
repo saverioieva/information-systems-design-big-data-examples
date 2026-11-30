@@ -2,7 +2,8 @@
 
 Each service owns an inbound Saga handler; RabbitMQ commands are NOT applied as
 Aggregate events. They are translated into domain commands and validated by
-process(command), then the application layer registers the reply atomically.
+process(command), then the application layer registers the reply reliably
+in its Outbox (default) or as a SagaReplyRequestedEvent (optional demo).
 """
 from __future__ import annotations
 

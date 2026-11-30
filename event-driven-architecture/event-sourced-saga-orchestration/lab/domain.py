@@ -40,6 +40,10 @@ def apply(role: str, state: dict[str, Any], record: dict[str, Any]) -> dict[str,
     data = record["data"]
     state["exists"] = True
     state["version"] = int(record["version"])
+    if kind == "SagaReplyRequestedEvent":
+        # Technical pseudo-event: advances the event stream's sequence, but
+        # never changes business state or re-sends the reply during replay.
+        return state
     if role == "order":
         if kind == "OrderCreated":
             state.update(order_id=data["order_id"], consumer_id=data["consumer_id"],

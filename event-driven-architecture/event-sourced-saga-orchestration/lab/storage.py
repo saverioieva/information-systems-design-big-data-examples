@@ -1,7 +1,8 @@
-"""Each service owns its PostgreSQL database: Event Store + Inbox + Outbox.
+"""Each service owns PostgreSQL Event Store, Inbox, and Outbox tables.
 
-The single local transaction is the correctness boundary. Publishing happens
-later and may happen more than once, so the recipient Inbox is mandatory.
+The optional Saga reply pseudo-event publisher has a separate confirmation
+checkpoint. Both strategies publish only after commit and may redeliver; the
+recipient Inbox remains the correctness boundary for duplicate delivery.
 """
 from __future__ import annotations
 
@@ -45,6 +46,12 @@ CREATE TABLE IF NOT EXISTS outbox (
     published_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox(outbox_id) WHERE published_at IS NULL;
+-- Publisher checkpoint for technical events, NOT an outbound message Outbox.
+-- The event remains the source of the reply; this table only records delivery.
+CREATE TABLE IF NOT EXISTS saga_reply_publications (
+    event_id UUID PRIMARY KEY REFERENCES events(event_id),
+    published_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 
@@ -153,6 +160,39 @@ class EventStore:
                     count += 1
         return count
 
+    def send_pending_reply_events(self, publish: Callable[[str, dict[str, Any]], None],
+                                  batch: int = 50) -> int:
+        """SagaReplyRequestedEvent handler: publish from durable event history.
+
+        Scan the Event Store after commit, publish with a RabbitMQ confirmation,
+        then advance the independent delivery checkpoint. A crash between
+        broker publish and checkpoint may resend: recipient Inbox deduplicates.
+        The Event Store event (not a reply Outbox row) is the persisted intent.
+        """
+        count = 0
+        with self.connection() as connection:
+            for _ in range(batch):
+                with connection.transaction():
+                    row = connection.execute(
+                        "SELECT e.event_id, e.payload FROM events e "
+                        "WHERE e.event_type='SagaReplyRequestedEvent' "
+                        "AND NOT EXISTS (SELECT 1 FROM saga_reply_publications p "
+                        "WHERE p.event_id=e.event_id) "
+                        "ORDER BY e.occurred_at, e.version, e.event_id "
+                        "LIMIT 1 FOR UPDATE OF e SKIP LOCKED"
+                    ).fetchone()
+                    if row is None:
+                        return count
+                    event_id, payload = row
+                    reply = payload["reply"]
+                    publish(reply["type"], reply)
+                    connection.execute(
+                        "INSERT INTO saga_reply_publications(event_id) VALUES (%s)",
+                        (event_id,),
+                    )
+                    count += 1
+        return count
+
     def requeue_integration(self) -> int:
         with self.connection() as connection:
             with connection.transaction():
@@ -168,5 +208,14 @@ class EventStore:
                 "inbox": connection.execute("SELECT count(*) FROM inbox").fetchone()[0],
                 "outbox_pending": connection.execute(
                     "SELECT count(*) FROM outbox WHERE published_at IS NULL"
+                ).fetchone()[0],
+                "pseudo_reply_pending": connection.execute(
+                    "SELECT count(*) FROM events e "
+                    "WHERE e.event_type='SagaReplyRequestedEvent' "
+                    "AND NOT EXISTS (SELECT 1 FROM saga_reply_publications p "
+                    "WHERE p.event_id=e.event_id)"
+                ).fetchone()[0],
+                "pseudo_reply_published": connection.execute(
+                    "SELECT count(*) FROM saga_reply_publications"
                 ).fetchone()[0],
             }

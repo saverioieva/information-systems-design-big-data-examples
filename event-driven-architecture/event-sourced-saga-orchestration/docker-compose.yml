@@ -71,6 +71,9 @@ services:
       <<: *api-env
       SERVICE_ROLE: accounting
       DATABASE_URL: postgresql://demo:demo@accounting-db:5432/events
+      # Opt-in slide 28 lab: persist replies as technical Event Store events.
+      SAGA_REPLY_MODE: ${ACCOUNTING_REPLY_MODE:-outbox}
+      SAGA_PSEUDO_REPLY_PUBLISHER_ENABLED: ${ACCOUNTING_PSEUDO_REPLY_PUBLISHER_ENABLED:-1}
     depends_on:
       rabbit: {condition: service_healthy}
       accounting-db: {condition: service_healthy}

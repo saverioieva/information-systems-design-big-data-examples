@@ -90,21 +90,21 @@ def test_aggregate_process_does_not_generate_transport_messages():
     assert process(PrepareTicket("o1", "r", True), evolve("kitchen", [])).events[0][0] == "TicketRejected"
 
 
-def test_accounting_handler_translates_saga_message_and_creates_reply_pseudo_event():
+def test_accounting_handler_translates_saga_message_and_records_outbox_reply():
     store = FakeEventStore()
     cmd = message("command.account.authorize", "o1", {"amount": 20, "reject": False})
     assert handle_delivery(store, "accounting", cmd)
     assert store.calls[0][:3] == ("accounting", "AccountAuthorization", "o1")
-    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized", "SagaReplyRequested"]
+    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
     assert store.outbox[-1]["type"] == "reply.account.authorized"
     assert handle_delivery(store, "accounting", cmd) is False
-    assert len(store.histories["o1"]) == 2
+    assert len(store.histories["o1"]) == 1
     # Another, distinct command delivery can trigger a reply with no state change.
     cmd2 = message("command.account.authorize", "o1", {"amount": 20}, seed="new")
     assert handle_delivery(store, "accounting", cmd2)
-    assert [x["type"] for x in store.histories["o1"]] == [
-        "AccountAuthorized", "SagaReplyRequested", "SagaReplyRequested",
-    ]
+    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
+    assert [m["type"] for m in store.outbox] == ["reply.account.authorized"] * 2
+    assert store.outbox[0]["message_id"] != store.outbox[1]["message_id"]
 
 
 def test_kitchen_handler_reply_uses_existing_ticket_decision():
@@ -116,7 +116,7 @@ def test_kitchen_handler_reply_uses_existing_ticket_decision():
     repeated = message("command.kitchen.prepare", "o1", {"reject": False}, seed="new")
     handle_delivery(store, "kitchen", repeated)
     assert store.outbox[-1]["type"] == "reply.kitchen.rejected"
-    assert len(store.histories["o1"]) == 3
+    assert len(store.histories["o1"]) == 1
 
 
 def test_order_handler_cannot_bypass_aggregate_invariants():
@@ -155,9 +155,8 @@ def test_order_replay_is_independent_of_read_database():
     state = evolve("order", recorded([
         ("OrderCreated", {"order_id": "o1", "consumer_id": "c", "restaurant_id": "r", "total": 12}),
         ("OrderApproved", {"order_id": "o1"}),
-        ("SagaReplyRequested", {"reply_type": "reply.order.approved"}),
     ]))
-    assert state["status"] == "APPROVED" and state["version"] == 3
+    assert state["status"] == "APPROVED" and state["version"] == 2
 
 
 @pytest.mark.parametrize("reject, expected_status, saga_status, payment_status", [
@@ -198,3 +197,57 @@ def test_end_to_end_saga_flow_without_broker_or_database(reject, expected_status
     assert evolve("accounting", stores["accounting"].histories[oid])["status"] == payment_status
     assert any(kind == "command.kitchen.prepare" for kind in visited)
     assert ("command.account.void" in visited) == reject
+
+
+def test_optional_pseudo_reply_event_mode_persists_causation_and_no_outbox(monkeypatch):
+    """Richardson variant: reply intent is an Event Store pseudo-event."""
+    monkeypatch.setenv("SAGA_REPLY_MODE", "pseudo-event")
+    store = FakeEventStore()
+    cmd = message("command.account.authorize", "pseudo-1", {"amount": 20}, saga_id="saga:pseudo-1")
+
+    assert handle_delivery(store, "accounting", cmd)
+    history = store.histories["pseudo-1"]
+    assert [row["type"] for row in history] == ["AccountAuthorized", "SagaReplyRequestedEvent"]
+    reply_event = history[-1]["data"]
+    assert reply_event["causation_message_id"] == cmd["message_id"]
+    assert reply_event["reply"]["type"] == "reply.account.authorized"
+    assert reply_event["reply"]["message_id"]
+    assert not store.outbox  # No reply.outbox row in pseudo-event mode.
+    assert evolve("accounting", history)["status"] == "AUTHORIZED"
+    assert evolve("accounting", history)["version"] == 2
+
+    # Redelivery of the SAME transport envelope is recognized by Inbox.
+    assert not handle_delivery(store, "accounting", cmd)
+    assert len(store.histories["pseudo-1"]) == 2
+
+    # A distinct delivery requesting the already-satisfied state has no
+    # new business event, but still produces a durable reply intent.
+    again = message("command.account.authorize", "pseudo-1", {"amount": 20},
+                    saga_id="saga:pseudo-1", seed="another-request")
+    assert handle_delivery(store, "accounting", again)
+    history = store.histories["pseudo-1"]
+    assert [row["type"] for row in history] == [
+        "AccountAuthorized", "SagaReplyRequestedEvent", "SagaReplyRequestedEvent"
+    ]
+    assert history[-1]["data"]["causation_message_id"] == again["message_id"]
+    assert history[1]["data"]["reply"]["message_id"] != history[2]["data"]["reply"]["message_id"]
+    assert len([row for row in history if row["type"] == "AccountAuthorized"]) == 1
+    assert not store.outbox
+    assert evolve("accounting", history)["status"] == "AUTHORIZED"
+    assert evolve("accounting", history)["version"] == 3
+
+
+def test_default_outbox_mode_remains_unchanged(monkeypatch):
+    monkeypatch.delenv("SAGA_REPLY_MODE", raising=False)
+    store = FakeEventStore()
+    cmd = message("command.account.authorize", "default-1", {"amount": 11})
+    assert handle_delivery(store, "accounting", cmd)
+    assert [event["type"] for event in store.histories["default-1"]] == ["AccountAuthorized"]
+    assert [reply["type"] for reply in store.outbox] == ["reply.account.authorized"]
+
+
+def test_invalid_reply_mode_is_rejected():
+    from lab.application import AggregateApplicationService
+    with pytest.raises(ValueError, match="Unknown SAGA_REPLY_MODE"):
+        AggregateApplicationService(FakeEventStore(), "accounting", "AccountAuthorization",
+                                    reply_mode="ignore-replies")

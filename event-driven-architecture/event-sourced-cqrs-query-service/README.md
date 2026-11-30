@@ -41,7 +41,7 @@ There are **five physically separate databases**: four PostgreSQL instances with
 
 ### Why use RabbitMQ and Kafka together?
 
-- **RabbitMQ** retains the lab 03 **Saga Orchestration** of durable **commands and replies** (not choreography).
+- **RabbitMQ** retains the preceding **Saga Orchestration** of durable **commands and replies** (not choreography).
 - Every participant appends its domain events and its outgoing Integration Event into the **same local PostgreSQL transaction** (Outbox pattern).
 - The existing Outbox relays publish those selected notifications to RabbitMQ. A **durable bridge queue** receives only `integration.#` messages; the bridge publishes each record to Kafka with **`key=order_id`** and acknowledges RabbitMQ **only after Kafka delivery confirmation**.
 - **Kafka** retains records in the `orders.integration` topic (3 partitions). The History Service is a separate consumer group, `order-history-view`, and explicitly commits partition offsets **only after the MongoDB projection update succeeds**.
@@ -65,9 +65,11 @@ flowchart LR
     PG -.->|Integration Event via Outbox| K[Kafka bridge and Order History]
 ```
 
-`lab/saga_handlers.py` converts incoming requests such as `command.account.authorize` into domain objects such as `AuthorizeAccount`. `lab/domain.py` defines **pure `process(command, state)`** decisions and `apply(role, state, event)` replay, with no RabbitMQ knowledge. `lab/application.py` coordinates Event Store persistence and the `SagaReplyRequested` pseudo-event; `lab/orchestration.py` owns the Saga state machine and chooses the next command. **Kafka consumers and MongoDB projection handlers are separate read-side concerns**, not participant Saga handlers: they consume *Integration Events* to update query documents and never issue commands to authoritative Aggregates.
+`lab/saga_handlers.py` converts incoming requests such as `command.account.authorize` into domain objects such as `AuthorizeAccount`. `lab/domain.py` defines **pure `process(command, state)`** decisions and `apply(role, state, event)` replay, with no RabbitMQ knowledge. `lab/application.py` coordinates Event Store persistence and the Outbox reply message; `lab/orchestration.py` owns the Saga state machine and chooses the next command. **Kafka consumers and MongoDB projection handlers are separate read-side concerns**, not participant Saga handlers: they consume *Integration Events* to update query documents and never issue commands to authoritative Aggregates.
 
 These responsibilities and Saga message contracts are identical to the preceding standalone Saga lab; **only the external Kafka/MongoDB read side has been added**.
+
+**Participant replies use the same Outbox-only strategy as the separate Orchestration lab:** the authoritative participant `events` table contains `AccountAuthorized`, `TicketAccepted` and similar domain events; reply envelopes (`reply.*`) are stored in `outbox`, not as `SagaReplyRequested` pseudo-events. The latter technique is a valid alternative discussed in the lecture slides, but not implemented here. The CQRS Kafka bridge publishes **integration events**, not Saga reply messages.
 
 ## Run the demo
 
@@ -228,7 +230,7 @@ This **stops the Kafka consumer**, clears **only** MongoDB's derived history doc
 |---|---|
 | Typed domain commands, pure `process()` and `apply()` | [`lab/domain.py`](lab/domain.py) |
 | Dedicated participant Saga handlers and message-to-command mapping | [`lab/saga_handlers.py`](lab/saga_handlers.py) |
-| Local command application and reply pseudo-events | [`lab/application.py`](lab/application.py) |
+| Local Aggregate command application and Saga reply Outbox | [`lab/application.py`](lab/application.py) |
 | Event-sourced Saga Orchestrator state machine | [`lab/orchestration.py`](lab/orchestration.py) |
 | HTTP and RabbitMQ inbound routing | [`lab/handlers.py`](lab/handlers.py) |
 | PostgreSQL Event Store and transactional Outbox/Inbox | [`lab/storage.py`](lab/storage.py) |

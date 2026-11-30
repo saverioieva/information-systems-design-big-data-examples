@@ -110,7 +110,7 @@ Follow this short code-reading path **before** running the demo:
 3. [`app/application/order_service.py`](app/application/order_service.py): the course-facing application service and `OrderStore` port; [`app/adapters/inbound/http_api.py`](app/adapters/inbound/http_api.py) exposes HTTP without requiring callers to know the library.
 4. [`app/adapters/outbound/order_head_projection.py`](app/adapters/outbound/order_head_projection.py): an extra derived `order_head` table, **not** the authoritative Event Store or the mechanism that provides event-stream optimistic locking.
 
-**Connection to the slides' `process()` / `apply()` model:** `OrderApplication` loads the state and handles the command; a decorated `Order` method validates and performs the transition; `@event` captures the corresponding event, and `self.save(order)` appends it. During replay the library applies recorded events to reconstruct an Order. There is **no separate handwritten `process()` / `apply()` switch in this example**; that explicit teaching implementation appears in [`../event-sourced-saga-orchestration/lab/domain.py`](../event-sourced-saga-orchestration/lab/domain.py).
+**Connection to the slides' `process()` / `apply()` model:** `OrderApplication` loads the state and handles the command; a decorated `Order` method validates and performs the transition; `@event` captures the corresponding event, and `self.save(order)` appends it. During replay the library applies recorded events to reconstruct an Order. There is **no separate handwritten `process()` / `apply()` switch in this example**; that explicit teaching implementation appears in the [Choreography Aggregate domain](../event-sourced-saga-choreography/lab/domain.py) and the [Orchestration Aggregate domain](../event-sourced-saga-orchestration/lab/domain.py).
 
 ## Guided demo: compare commands, event rows, replay and snapshots
 
@@ -182,7 +182,7 @@ POST /orders/{id}/approve
   -> later repository.get(id)      # reconstruct approved state from history
 ```
 
-**Important difference from the diagram in the slides:** with `eventsourcing`, the decorated Aggregate method contains the state change and the decorator makes it an event-sourced transition. It is **not** a standalone pure `process()` function returning event objects followed by a separately written `apply()` function. To see that explicit separation in source code, open the next lab, [Event-Sourced Saga Orchestration](../event-sourced-saga-orchestration/), especially `lab/domain.py` (`process()`, `apply()`, `evolve()`).
+**Important difference from the diagram in the slides:** with `eventsourcing`, the decorated Aggregate method contains the state change and the decorator makes it an event-sourced transition. It is **not** a standalone pure `process()` function returning event objects followed by a separately written `apply()` function. To see that explicit separation in source code, open the next lab, [Event-Sourced Saga Choreography](../event-sourced-saga-choreography/), especially `lab/domain.py` (`process()`, `apply()`, `evolve()`). The subsequent [Saga Orchestration lab](../event-sourced-saga-orchestration/) adds an Event-Sourced central orchestrator.
 
 **Avoid conflating operations:** Kafka offsets, Event Store stream versions, snapshot versions, and CQRS projection checkpoints are different concepts. This first Event Sourcing service does not require a broker; publishing to external services is introduced separately in the Saga and CQRS labs.
 

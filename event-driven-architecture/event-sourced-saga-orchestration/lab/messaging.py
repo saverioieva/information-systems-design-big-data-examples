@@ -1,4 +1,4 @@
-"""Durable RabbitMQ topic exchange and at-least-once Outbox relay."""
+"""Durable RabbitMQ exchange, Outbox relay, and optional pseudo-event reply relay."""
 from __future__ import annotations
 
 import json
@@ -125,6 +125,11 @@ class MessageWorker:
 
                 while not self.stop_event.is_set():
                     sent = self.store.send_pending(publish)
+                    # Event-handler publisher for the optional pseudo-event
+                    # strategy. It also drains old pending events if the
+                    # service later switches back to default Outbox mode.
+                    if os.getenv("SAGA_PSEUDO_REPLY_PUBLISHER_ENABLED", "1") == "1":
+                        sent += self.store.send_pending_reply_events(publish)
                     if sent == 0:
                         self.stop_event.wait(0.25)
             except Exception:

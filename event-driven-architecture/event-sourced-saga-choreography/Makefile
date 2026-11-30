@@ -1,0 +1,49 @@
+.PHONY: up down reset logs adminer test demo-happy demo-compensation demo-duplicate demo-recovery inspect inspect-order inspect-accounting inspect-kitchen
+up:
+	docker compose up -d --build --wait order accounting kitchen
+
+adminer:
+	docker compose up -d adminer
+	@echo "Adminer: http://localhost:8185 (PostgreSQL; server order-db/accounting-db/kitchen-db; database events; demo/demo)"
+
+down:
+	docker compose down
+
+reset:
+	docker compose down -v
+
+logs:
+	docker compose logs -f order accounting kitchen
+
+test:
+	docker compose run --rm --build --no-deps unit-tests
+
+demo-happy:
+	docker compose run --rm --no-deps --build demo --scenario happy
+
+demo-compensation:
+	docker compose run --rm --no-deps --build demo --scenario compensation
+
+demo-duplicate:
+	docker compose run --rm --no-deps --build demo --scenario duplicate
+
+demo-recovery:
+	@set -e; trap 'docker compose start kitchen >/dev/null' EXIT; \
+	 docker compose stop kitchen; \
+	 docker compose run --rm --no-deps --build demo --scenario create-only; \
+	 docker compose start kitchen; \
+	 docker compose run --rm --no-deps demo --scenario show-last
+
+inspect:
+	@for service in order accounting kitchen; do \
+	 echo "===== $$service"; docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; \
+	 done
+
+inspect-order:
+	docker compose exec -T order-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"
+
+inspect-accounting:
+	docker compose exec -T accounting-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"
+
+inspect-kitchen:
+	docker compose exec -T kitchen-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"
