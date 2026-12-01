@@ -16,7 +16,8 @@ set of architectural concepts and includes instructions for local experimentatio
 | [`cloud-native-principles-examples/`](cloud-native-principles-examples/) | API-first, consumer-first design, persistence, failure isolation, single-concern containers, high observability, container constraints, cohesion/coupling levels, and SOLID principles |
 | [`microservices-architecture/`](microservices-architecture/) | Microservice decomposition and service-boundary design; DDD; API evolution and versioning; synchronous REST RPI; Hexagonal Architecture; FastAPI/PostgreSQL adapters; OpenAPI/Swagger tooling; gRPC, Protocol Buffers, code generation, and RPC interaction models |
 | [`microservices-coordination-and-orchestration/`](microservices-coordination-and-orchestration/) | Chapter 4: Hexagonal microservices with asynchronous request processing, Transactional Outbox (Python Polling Publisher and Python WAL Tailing → RabbitMQ), Saga choreography/orchestration and isolation, and DDD aggregates |
-| [`event-driven-architecture/`](event-driven-architecture/) | Chapter 5: Apache Kafka fundamentals (topics, partitions, consumer groups, offsets and replay), PostgreSQL CDC with Debezium, and Kafka–RabbitMQ integration |
+| [`event-driven-architecture/`](event-driven-architecture/) | Chapter 5: Apache Kafka fundamentals; PostgreSQL CDC with Debezium and Kafka–RabbitMQ integration; aggregate-only vs. Event Sourcing persistence, snapshots, optimistic locking and idempotent message processing; event-sourced Saga choreography and orchestration (including pseudo-event replies); CQRS with Kafka and MongoDB read projections |
+| [`external-api-patterns/`](external-api-patterns/) | Chapter 6: API Gateway, request routing, API Composition, Backends for Frontends (BFF), and partial failure handling; GraphQL gateways with queries, nested resolvers, aliases and mutations; code-first (Strawberry) vs. schema-first (Ariadne) implementations |
 
 Additional examples may be added as the course progresses.
 
@@ -37,6 +38,7 @@ Then open the course block you want to study:
 - [`microservices-architecture/README.md`](microservices-architecture/README.md)
 - [`microservices-coordination-and-orchestration/README.md`](microservices-coordination-and-orchestration/README.md)
 - [`event-driven-architecture/README.md`](event-driven-architecture/README.md)
+- [`external-api-patterns/README.md`](external-api-patterns/README.md)
 
 The block-level README files contain the recommended sequence, requirements,
 and commands for running their examples.

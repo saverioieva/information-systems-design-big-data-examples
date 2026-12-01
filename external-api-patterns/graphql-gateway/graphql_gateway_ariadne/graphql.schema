@@ -1,0 +1,51 @@
+type Query {
+  order(orderId: ID!): Order
+  orders(orderIds: [ID!]!): [Order!]!
+}
+
+type Mutation {
+  createOrder(items: [OrderItemInput!]!): Order!
+}
+
+input OrderItemInput {
+  sku: String!
+  qty: Int!
+}
+
+type Order {
+  orderId: ID
+  status: String
+  items: [OrderItem]
+
+  kitchen: KitchenTicket
+  delivery: Delivery
+  payment: Payment
+}
+
+type OrderItem {
+  sku: String
+  qty: Int
+}
+
+type KitchenTicket {
+  ticketId: ID
+  status: String
+  station: String
+  chef: String
+}
+
+type Delivery {
+  deliveryId: ID
+  address: String
+  status: String
+  etaMinutes: Int
+  rider: String
+}
+
+type Payment {
+  paymentId: ID
+  amount: Float
+  currency: String
+  method: String
+  status: String
+}

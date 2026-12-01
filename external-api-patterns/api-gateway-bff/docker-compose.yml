@@ -1,0 +1,44 @@
+services:
+  order:
+    build: ./order_service
+    ports: ["8701:8001"]
+  kitchen:
+    build: ./kitchen_service
+    ports: ["8702:8002"]
+  delivery:
+    build: ./delivery_service
+    ports: ["8703:8003"]
+  accounting:
+    build: ./account_service
+    ports: ["8704:8004"]
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.edge
+    command: ["uvicorn", "gateway.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["9206:8000"]
+    environment: &service_urls
+      ORDER_SERVICE_URL: http://order:8001
+      KITCHEN_SERVICE_URL: http://kitchen:8002
+      DELIVERY_SERVICE_URL: http://delivery:8003
+      ACCOUNT_SERVICE_URL: http://accounting:8004
+    depends_on: [order, kitchen, delivery, accounting]
+
+  mobile-bff:
+    build:
+      context: .
+      dockerfile: Dockerfile.edge
+    command: ["uvicorn", "mobile_bff.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["9207:8000"]
+    environment: *service_urls
+    depends_on: [order, delivery, accounting]
+
+  web-bff:
+    build:
+      context: .
+      dockerfile: Dockerfile.edge
+    command: ["uvicorn", "web_bff.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["9208:8000"]
+    environment: *service_urls
+    depends_on: [order, kitchen, delivery, accounting]
