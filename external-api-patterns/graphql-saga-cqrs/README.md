@@ -39,7 +39,7 @@ flowchart TD
 - **CQRS**: `orderView` calls the History Service once and reads a single MongoDB projection. The projection is asynchronous and contains current denormalized state, not a timeline.
 - **Messaging**: the existing RabbitMQ-based backend uses its Transactional Outboxes; the Messaging Bridge selectively forwards `integration.#` messages to Kafka for read-side retention/replay. No Debezium or subscriptions are introduced here.
 
-**Event Store implementation:** the reused Chapter 5 backend uses explicit PostgreSQL Event Stores built with `psycopg`, not the Python `eventsourcing` library used by the standalone Event-Sourced Orders lab. In Adminer, `aggregate_id` and `version` have the same conceptual meaning as `originator_id` and `originator_version` in that earlier lab. The gateways neither implement Event Sourcing nor access these databases directly: they call the backend HTTP APIs. MongoDB remains a derived CQRS read model. See the [Chapter 5 implementation comparison](../../event-driven-architecture/README.md#event-sourcing-framework-based-vs-explicit-implementation).
+**Event Store implementation:** the reused Chapter 5 backend uses Python `eventsourcing` for authoritative PostgreSQL events, replay and snapshots. Its custom recorder hook preserves local atomic Inbox/Outbox writes. MongoDB remains a derived CQRS read model, including query-side aggregate snapshots. The gateways access only HTTP APIs; neither gateway reads databases directly. See the [Chapter 5 implementation notes](../../event-driven-architecture/README.md#event-sourcing-with-reliable-messaging).
 
 ## 1. Start the entire stack
 
@@ -284,3 +284,33 @@ make down             # stop this Compose project; preserve its volumes
 The complete Chapter 5 walkthrough (Saga, Outbox, Delivery, projection replay) remains in [its README](../../event-driven-architecture/event-sourced-cqrs-query-service/README.md). To run its replay target, use the Chapter 5 lab directly with its own stack and volumes. Do not mix the two projects or assume their data is shared.
 
 Scope: localhost teaching stack, simple pricing and delivery states, no real payments/rider assignment, authentication, rate limiting, production tracing or subscriptions. Integration events are at-least-once and the read view is eventually consistent. Docker runtime behavior should be checked on the actual lab machine.
+
+
+## Event ID consistency tokens from the GraphQL GUI
+
+Open either Strawberry or Ariadne. To demonstrate a guaranteed lag while both gateways remain online, stop only the bridge in this lab's directory (`docker compose stop stream-bridge`). Execute:
+
+```graphql
+mutation {
+  createOrder(consumerId:"consumer-101", restaurantId:"restaurant-4",
+    items:[{menuItemId:"pizza", name:"Pizza", price:14, quantity:1}]) {
+    orderId status eventId
+  }
+}
+```
+
+Copy `orderId` and `eventId` into the variables panel, then execute:
+
+```graphql
+query ViewAfterCommand($id: ID!, $token: ID!) {
+  orderView(orderId:$id, eventId:$token) {
+    orderId orderStatus paymentStatus kitchenStatus deliveryStatus
+  }
+}
+```
+
+```json
+{"id":"<ORDER_ID>", "token":"<EVENT_ID>"}
+```
+
+The nullable `orderView` field returns `null` with a GraphQL error whose `extensions.code` is `PROJECTION_NOT_READY`, `httpStatus` is `409` (the upstream REST status), and `retryable` is true. GraphQL execution normally returns an HTTP 200 envelope with an `errors` array. Run `docker compose start stream-bridge`, then execute the identical query until it succeeds. This checks only the requested event, not Saga completion. Use `orderView` without `eventId` for ordinary eventually consistent reads. `startDelivery` and `completeDelivery` also expose `eventId`; repeat the same experiment with a delivery transition if desired. See the backend README for the local snapshot and checkpoint rebuild demonstrations.

@@ -33,39 +33,29 @@ All commands below run **inside the corresponding example directory**. Read each
 | [Aggregate-Only](aggregate-only/) | `make up`, `make demo` | Swagger [ :8101/docs](http://localhost:8101/docs); [Adminer :8181](http://localhost:8181) | Current-state `orders` and `order_line_items` |
 | [Event-Sourced Orders](event-sourced-orders/) | `make up`, `make demo` | Swagger PostgreSQL [ :8102/docs](http://localhost:8102/docs), MongoDB [ :8103/docs](http://localhost:8103/docs); [Adminer :8182](http://localhost:8182); [Mongo Express :8186](http://localhost:8186) | PostgreSQL `orderapplication_events`, `orderapplication_snapshots`, `order_head`; MongoDB `orders_es.order_streams` |
 | [Event-Sourced Choreography](event-sourced-saga-choreography/) | `make up`, `make demo-happy` | [RabbitMQ :15685](http://localhost:15685); [Adminer :8185](http://localhost:8185) | Four PostgreSQL Event Stores; Integration Events, Inbox/Outbox, compensation; **no orchestrator** |
-| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` (then `make demo-reply-pseudo-event` for slide 28) | [RabbitMQ :15683](http://localhost:15683); [Adminer :8183](http://localhost:8183) | Five independent PostgreSQL Event Stores (`events`, `aggregate_heads`, `inbox`, `outbox`) |
+| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` (then `make demo-reply-pseudo-event` for slide 28) | [RabbitMQ :15683](http://localhost:15683); [Adminer :8183](http://localhost:8183) | Five independent PostgreSQL Event Stores (native events/snapshots, Inbox/Outbox, inspection views) |
 | [Saga + CQRS Order History](event-sourced-cqrs-query-service/) | `make up`, `make demo-comparison` | [Kafka UI :8087](http://localhost:8087); [Adminer :8184](http://localhost:8184); [Mongo Express :8187](http://localhost:8187); [Swagger :8215/docs](http://localhost:8215/docs) | Five PostgreSQL stores via Adminer (including Delivery); derived `order_history.order_history` via Mongo Express |
 
 **Adminer launch:** `make up` starts Adminer automatically in all six labs that use PostgreSQL. Kafka Fundamentals has no relational database and does not include Adminer. In the Adminer login screen, use the **Compose database service name** (`db`, `postgres`, `order-db`, etc.) as Server, **not `localhost`**. Adminer does **not** browse MongoDB. In Labs 4 and 7, `make up` also starts Mongo Express: <http://localhost:8186> for the authoritative Event Store (`orders_es.order_streams`, create an order via Swagger on port 8103) and <http://localhost:8187> for the derived CQRS read model (`order_history.order_history`, run `make demo-comparison`).
 
 **Aligned Saga workflow (Labs 5–7):** Create Order → Validate Account → Create Ticket → **Authorize Payment (pivot)** → Approve Ticket → Approve Order → Create Delivery (last retriable step). Before the pivot, a business rejection compensates pending work. After the pivot, unavailable participants recover through durable messages and retry/redelivery. Delivery then evolves independently (`CREATED` → `STARTED` → `COMPLETED`). Lab 5 uses decentralized Integration Events; Labs 6 and 7 use an event-sourced Orchestrator. Only Lab 7 adds Kafka/MongoDB CQRS. Each exposes `make demo-compensation` (payment decline), `make demo-reject-account`, `make demo-reject-kitchen`, `make demo-delivery-retry`, and `make demo-delivery`. See each README for fresh-project guidance when upgrading old persisted workflows.
 
-### Event Sourcing: framework-based vs. explicit implementation
+### Event Sourcing with reliable messaging
 
-Event Sourcing is an architectural pattern, not a particular Python library. The labs intentionally use two levels of abstraction:
+Event Sourcing is an architectural pattern, not a particular library. All PostgreSQL Event Sourcing labs use Python `eventsourcing`. Lab 4 also has a custom MongoDB adapter reusing its domain and mapper. The Saga labs preserve explicit typed business commands and the `process()` / `apply()` teaching model, while the framework supplies aggregate mutation, event serialization, PostgreSQL persistence, repository replay and snapshots. A recorder extension atomically persists native events, Inbox and Outbox in the same database transaction. An expected-version check protects eventless replies as well as ordinary commands. Broker publication is at least once.
 
-| Lab | Implementation | What to observe |
-|---|---|---|
-| [Event-Sourced Orders](event-sourced-orders/) | Python `eventsourcing` 9.x for the domain, event mapping and PostgreSQL persistence; a custom MongoDB adapter reuses the same domain and mapper | Aggregates, event replay, snapshots, optimistic version checks and interchangeable storage adapters |
-| [Saga Choreography](event-sourced-saga-choreography/), [Saga Orchestration](event-sourced-saga-orchestration/) and [CQRS](event-sourced-cqrs-query-service/) | Explicit PostgreSQL Event Store built with `psycopg`, without the `eventsourcing` library | Typed commands, `process()` / `apply()` / `evolve()`, stream locking, and atomic Event Store + Inbox + Outbox writes within each service |
-
-The explicit implementation exposes the local transaction boundary needed for the distributed messaging exercises. This is a teaching choice, not a limitation of the `eventsourcing` library: a framework-based implementation could also integrate reliable messaging and deduplication.
-
-The same concepts have different physical representations:
-
-| Concept | `eventsourcing` PostgreSQL | Custom Saga/CQRS PostgreSQL | MongoDB Event Store (Lab 4) |
+| Concept | Native PostgreSQL | Saga inspection views | MongoDB Event Store (Lab 4) |
 |---|---|---|---|
-| Aggregate identity | `originator_id` | `aggregate_id` | document `_id` |
-| Event's aggregate version | `originator_version` | `version` | `events[].version` |
-| Event type | `topic` (Python class path) | `event_type` | `events[].topic` |
-| Event data | `state` (serialized bytes) | `payload` (JSONB) | `events[].state` |
-| Stream identity/version uniqueness | `(originator_id, originator_version)` | `(aggregate_id, version)` | conditional append using `_id` and root `version` |
+| Aggregate identity | `originator_id` | `aggregate_id` (logical key) | `_id` |
+| Event version | `originator_version` | `version` | `events[].version` |
+| Event type | `topic` (Python class path) | `event_type` (business fact) | `events[].topic` |
+| Event data | `state` (serialized bytes) | `payload` (decoded JSON) | `events[].state` |
 
-`originator_id` means the identity of the object that originated the domain event; in this lab that object is an aggregate. It is not a message ID, event ID or correlation ID. The custom store also assigns a separate `event_id` to each event and uses `inbox.message_id` for message deduplication.
+In Labs 5–7 the authoritative tables are `labapplication_events` and `labapplication_snapshots`; `events` and `aggregate_heads` are read-only views. The standalone Orders lab uses `orderapplication_events` and `orderapplication_snapshots`. `originator_id` is the aggregate identity, distinct from an individual `event_id`, message ID or correlation ID. Run `make inspect-snapshots` after the Saga happy path. `make test-postgres` uses a disposable database for a real transactional rollback test.
 
-The custom Saga stores replay their event streams without the snapshot mechanism of Lab 4. They serialize local writes with a PostgreSQL stream-head row lock and enforce unique event versions; they do not use Lab 4's identical expected-version API. For default messaging flows, events, stream-head updates, Inbox records (when handling a message) and Outbox intents commit in one **local** database transaction. Broker publication is separate and may be repeated. The optional pseudo-event reply demo illustrates a different durable reply publication mechanism.
+MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in CQRS it holds only derived current state and query-side aggregate snapshots. The CQRS lab's event token checks read-your-writes for a specified Integration Event; its offline checkpoint rebuild restores query-side snapshots and replays the Kafka tail (`make demo-consistency-token`, `make demo-snapshot-rebuild`). The [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) reuses that backend and token contract.
 
-Finally, MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in the CQRS lab it holds a derived current-state read model, not an event stream. See the [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) for a reuse of the latter backend.
+**Upgrade:** the older explicit SQL Saga stores are not schema-compatible. Start a fresh Compose project or back up and reset disposable volumes before the new labs; no automatic migration is provided.
 
 ## How the examples fit together
 
@@ -77,7 +67,7 @@ Finally, MongoDB plays two different roles: in Lab 4 it is an authoritative Even
 
 **Lab 5: Event-Sourced Saga Choreography.** Four independent services—Order, Accounting, Kitchen and Delivery—subscribe to integration events and trigger local commands on their own Event-Sourced Aggregates. No central Saga Orchestrator exists. `make demo-happy`, `make demo-compensation`, `make demo-duplicate` and `make demo-recovery` demonstrate distributed coordination, compensation, deduplication and durable queues.
 
-**Lab 6: Event-sourced Saga Orchestration.** Five services, each with an independent PostgreSQL Event Store: Order, Accounting, Kitchen, Delivery and Saga Orchestrator. RabbitMQ carries commands and replies; **dedicated participant Saga handlers translate broker requests into typed local Aggregate commands**, while event-sourced Saga events and local Outbox/Inbox records enable recovery and safe duplicate deliveries. **`make demo-reply-pseudo-event`** adds Richardson's optional slide-28 technique: Accounting records `SagaReplyRequestedEvent` in its own Event Store and a restartable event subscriber publishes the reply; normal demos keep the Transactional Outbox. The explicit SQL implementation makes the course slides' `process()`/`apply()` mechanics visible.
+**Lab 6: Event-sourced Saga Orchestration.** Five services, each with an independent PostgreSQL Event Store: Order, Accounting, Kitchen, Delivery and Saga Orchestrator. RabbitMQ carries commands and replies; **dedicated participant Saga handlers translate broker requests into typed local Aggregate commands**, while event-sourced Saga events and local Outbox/Inbox records enable recovery and safe duplicate deliveries. **`make demo-reply-pseudo-event`** adds Richardson's optional slide-28 technique: Accounting records `SagaReplyRequestedEvent` in its own Event Store and a restartable event subscriber publishes the reply; normal demos keep the Transactional Outbox. The pure domain decisions and recorder extension make the course slides' `process()`/`apply()` mechanics and local transaction boundary visible.
 
 **Lab 7: Event-Sourced Order History Service (CQRS, Kafka and MongoDB).** This includes the full Lab 6 orchestration workflow, including retriable Delivery creation, and adds an external Order History Service with **its own MongoDB**, receiving business Integration Events from a **Kafka topic** via a reliable RabbitMQ-to-Kafka bridge. Compare `/find-order/{id}/composition` (four live HTTP calls per request) with `/find-order/{id}/cqrs` (one MongoDB document read). MongoDB stores the denormalized current order view, not an event history. `make demo-outage` illustrates API Composition's availability problem. `make rebuild-projection` resets the **Kafka consumer group's offsets** to the earliest retained records and reconstructs MongoDB. No circuit breaker is implemented; those mitigations were covered earlier.
 
@@ -275,11 +265,11 @@ The **Order History Service** is externally available at <http://localhost:8215/
 | CDC / Debezium | `app/domain/`, `app/application/`, `bridge/application/` | `app/ports/storage.py`, `app/adapters/outbound/postgres_store.py`, bridge publisher port and RabbitMQ adapter | FastAPI plus Kafka bridge and Audit consumer |
 | Aggregate-Only | `app/domain/`, `app/application/` | Repository / Unit of Work ports and SQLAlchemy adapters | FastAPI adapter in `app/adapters/inbound/` |
 | Event-Sourced Orders | `app/domain/`, `app/application/` | `OrderStore` with framework/PostgreSQL and custom MongoDB adapters; optional MessageInbox port | Same FastAPI adapter for both backends; integrated and supplementary idempotency exercises |
-| Saga Choreography | `lab/domain.py`, `lab/application.py`, `lab/choreography_handlers.py` | Explicit Event Store with Inbox/Outbox in `lab/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
-| Saga Orchestration | `lab/domain.py`, `lab/application.py`, `lab/saga_handlers.py`, `lab/orchestration.py` | Five independent Event Stores with Inbox/Outbox | FastAPI, Saga commands and reply consumers |
-| CQRS Order History | Orchestrated write side plus projection logic in `lab/projection_rules.py` | Kafka bridge and MongoDB read model | Comparison and History HTTP query APIs |
+| Saga Choreography | `lab/domain.py`, `lab/application.py`, `lab/choreography_handlers.py` | Four independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension in `lab/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
+| Saga Orchestration | `lab/domain.py`, `lab/application.py`, `lab/saga_handlers.py`, `lab/orchestration.py` | Five independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension | FastAPI, Saga commands and reply consumers |
+| CQRS Order History | Orchestrated write side plus projection logic in `lab/projection_rules.py` | Same framework-backed write-side stores; Kafka bridge and MongoDB read model with query-side aggregate snapshots | Comparison and History HTTP query APIs |
 
-**Pragmatic exception:** the Event-Sourced aggregate uses the Python `eventsourcing` library's base class and event decorator. This is documented in its own README rather than hidden behind a claim of fully framework-independent domain code.
+**Pragmatic exception:** the PostgreSQL Event Sourcing labs use the Python `eventsourcing` framework. Lab 4 uses its aggregate base class and event decorator; Labs 5–7 wrap explicit business decisions and reducers in a framework aggregate (`lab/es_model.py`), with a recorder extension for atomic Inbox/Outbox writes. Lab 7 also uses framework aggregate snapshots on the query side (`lab/projection_snapshot.py`). The domain and infrastructure boundaries are documented in the individual lab READMEs.
 
 ## Scope, verification and cleanup
 

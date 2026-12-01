@@ -7,6 +7,7 @@ import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
+from lab.projection_rules import ProjectionNotReady
 
 router = APIRouter()
 
@@ -61,10 +62,15 @@ async def find_order_by_composition(order_id: str):
 
 
 @router.get("/find-order/{order_id}/cqrs")
-def find_order_by_cqrs(order_id: str, request: Request):
+def find_order_by_cqrs(order_id: str, request: Request, event_id: str | None = None):
     """One MongoDB document read; no synchronous dependency on the source APIs."""
     start = time.perf_counter()
-    view = request.app.state.query_store.find_order(order_id)
+    try:
+        view = (request.app.state.query_store.find_order(order_id, event_id=event_id)
+                if event_id is not None else request.app.state.query_store.find_order(order_id))
+    except ProjectionNotReady:
+        raise HTTPException(status_code=409, detail={"code": "PROJECTION_NOT_READY",
+            "event_id": event_id, "retryable": True}) from None
     if view is None:
         raise HTTPException(status_code=404, detail="Projection not built yet or order not found")
     return {**view, "strategy": "CQRS_PROJECTION", "queried_services": [],

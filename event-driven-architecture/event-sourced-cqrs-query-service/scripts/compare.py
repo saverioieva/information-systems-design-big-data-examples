@@ -66,7 +66,7 @@ def wait_for_delivery_view(client, oid, status, timeout=45):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", choices=["compare", "compare-last", "delivery", "outage-last"], default="compare")
+    parser.add_argument("--scenario", choices=["compare", "compare-last", "delivery", "delivery-last", "outage-last"], default="compare")
     args = parser.parse_args()
     with httpx.Client(timeout=6) as client:
         if args.scenario in ("compare", "delivery"):
@@ -80,7 +80,7 @@ def main():
                 oid = fd.read().strip()
             wait_for_saga(client, oid, "COMPLETED")
         comparison(client, oid, outage=args.scenario == "outage-last")
-        if args.scenario == "delivery":
+        if args.scenario in ("delivery", "delivery-last"):
             wait_for_delivery_view(client, oid, "CREATED")
             for action, expected in (("start", "STARTED"), ("complete", "COMPLETED")):
                 response = client.post(f"{URLS['delivery']}/deliveries/{oid}/{action}")

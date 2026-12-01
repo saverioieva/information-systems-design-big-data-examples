@@ -58,6 +58,8 @@ async def lifespan(app: FastAPI):
     app.state.worker = worker
     yield
     worker.stop()
+    if isinstance(db, EventStore):
+        db.close()
 
 
 app = FastAPI(title=f"Event-Sourced Saga + Order History — {ROLE}", lifespan=lifespan)
@@ -69,8 +71,8 @@ def _store() -> EventStore:
     return app.state.event_store
 
 
-def _get(role: str, stream: str):
-    state, history = _store().read(role, stream)
+def _get(role: str, stream: str, *, include_history=False):
+    state, history = _store().read(role, stream, include_history=include_history)
     if not state["exists"]:
         raise HTTPException(status_code=404, detail="Aggregate not found")
     return state, history
@@ -169,7 +171,7 @@ def events(order_id: str):
     else:
         stream = order_id
     return {"service": ROLE, "aggregate_id": stream,
-            "events": _get(ROLE, stream)[1]}
+            "events": _get(ROLE, stream, include_history=True)[1]}
 
 
 @app.get("/internal/stats")

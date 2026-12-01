@@ -37,3 +37,7 @@ def changes_for(kind: str, data: dict[str, Any]) -> dict[str, Any]:
     if kind == "integration.delivery.completed":
         return {"delivery_status": "COMPLETED"}
     raise ValueError(f"Unsupported integration event: {kind}")
+
+
+class ProjectionNotReady(Exception):
+    """The requested event has not yet been incorporated into this view."""

@@ -89,3 +89,12 @@ demo-delivery-retry:
 
 demo-delivery:
 	docker compose run --rm --no-deps --build demo --scenario delivery
+
+# Inspect native framework snapshots (separate from CQRS projection checkpoints).
+.PHONY: inspect-snapshots
+inspect-snapshots:
+	docker compose exec -T order-db psql -U demo -d events -c "SELECT originator_id,originator_version,topic,convert_from(state,'UTF8')::jsonb AS snapshot FROM labapplication_snapshots ORDER BY originator_version DESC LIMIT 10"
+
+.PHONY: test-postgres
+test-postgres:
+	docker compose run --rm --build --no-deps --entrypoint python -e TEST_DATABASE_URL=postgresql://demo:demo@order-db:5432/events unit-tests -m pytest -q tests/test_framework_postgres.py

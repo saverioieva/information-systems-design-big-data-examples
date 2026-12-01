@@ -28,7 +28,7 @@ class _FakeConnection:
         yield
 
     def execute(self, sql, params=()):
-        if "SELECT e.event_id, e.payload FROM events e" in sql:
+        if "FROM labapplication_events e" in sql and "SELECT (convert_from" in sql:
             for event_id, payload in self.events:
                 if event_id not in self.published:
                     return _Cursor((event_id, payload))

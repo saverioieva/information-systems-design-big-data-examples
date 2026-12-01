@@ -17,7 +17,7 @@ flowchart LR
     D --> DP[(Delivery Event Store)]
 ```
 
-Four independent PostgreSQL instances with `events`, `aggregate_heads`, `inbox`, and `outbox` tables. RabbitMQ exchange `es.choreography.events` carries integration notifications; durable queues are `es.choreography.order`, `.accounting`, `.kitchen`, `.delivery`. No Saga Orchestrator, global Saga event stream, Saga commands/replies or shared database exists. The business workflow is distributed across subscriptions in `lab/choreography_handlers.py`.
+Four independent PostgreSQL instances with native event/snapshot tables, `inbox` and `outbox`, plus read-only `events` and `aggregate_heads` views. RabbitMQ exchange `es.choreography.events` carries integration notifications; durable queues are `es.choreography.order`, `.accounting`, `.kitchen`, `.delivery`. No Saga Orchestrator, global Saga event stream, Saga commands/replies or shared database exists. The business workflow is distributed across subscriptions in `lab/choreography_handlers.py`.
 
 ## Create Order workflow and transaction types
 
@@ -72,7 +72,7 @@ Requirements: Docker Engine with Compose v2 and `make`. Run the following in thi
 
 ### Updating from the previous workflow
 
-The new workflow changes the event vocabulary, durable RabbitMQ routing and persisted Saga state. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-aligned`, `saga-choreography-aligned`, or `cqrs-aligned`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
+The new framework-backed storage schema is incompatible with the earlier explicit SQL Event Store. The workflow also has its revised event vocabulary and routing. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-framework`, `saga-choreography-framework`, or `cqrs-framework`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
 
 ```bash
 make up
@@ -183,13 +183,23 @@ SELECT routing_key, payload, published_at FROM outbox
 ORDER BY outbox_id DESC LIMIT 30;
 ```
 
-`make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` and `make inspect-delivery` are terminal equivalents. In each database `events` is authoritative, `aggregate_heads` tracks the latest stream version, `inbox` deduplicates messages and `outbox` durably records outgoing integration notifications. RabbitMQ Management displays exchange bindings and queue depth; do not destructively consume the queues during a live demo.
+`make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` and `make inspect-delivery` are terminal equivalents. In each database `labapplication_events` is authoritative; `events` and `aggregate_heads` are inspection views, `inbox` deduplicates messages and `outbox` durably records outgoing integration notifications. RabbitMQ Management displays exchange bindings and queue depth; do not destructively consume the queues during a live demo.
 
-## Why this lab uses an explicit Event Store
+## Framework-backed Event Store and atomic messaging
 
-The explicit Event Store in [`lab/storage.py`](lab/storage.py) uses `psycopg`, not the Python `eventsourcing` library. This makes the transaction boundary visible: `execute()` locks the aggregate head (`SELECT ... FOR UPDATE`), checks the Inbox for a repeated message ID, replays the stream with `evolve()`, evaluates the local command, and commits new events, the stream-head version, applicable Inbox records and Outbox intents together. Publishing to RabbitMQ happens separately; duplicate deliveries are possible. The store uses a unique `(aggregate_id, version)` constraint and does not implement the snapshot mechanism from the earlier Order lab.
+[`lab/es_model.py`](lab/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in `domain.py`; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
 
-The `events.aggregate_id` and `events.version` columns correspond to `originator_id` and `originator_version` in the [framework-based Event-Sourced Orders lab](../event-sourced-orders/). Likewise, `event_type` and `payload` correspond conceptually to the framework's `topic` and `state`, but use a different physical encoding. `event_id` identifies a stored event; `inbox.message_id` identifies an incoming message. See the [chapter-wide comparison](../README.md#event-sourcing-framework-based-vs-explicit-implementation).
+[`lab/storage.py`](lab/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
+
+In Adminer, **`labapplication_events`** is the authoritative table (`originator_id`, `originator_version`, `topic`, `state`, `notification_id`); **`labapplication_snapshots`** contains framework snapshots. The read-only SQL views `events` and `aggregate_heads` expose the business `event_type`, `payload` and current version for existing inspection commands. They are not duplicate stores or mutable tables. `topic` identifies the Python event class (`Created` / `Changed`); `event_type` identifies the business fact. `event_id` identifies a particular event; `originator_id` identifies its aggregate. Business UUIDs are used directly; the Saga's logical key `saga:<order-id>` maps to a deterministic UUID.
+
+```sql
+SELECT originator_id, originator_version, topic, convert_from(state,'UTF8')::jsonb AS state
+FROM labapplication_events ORDER BY notification_id;
+SELECT originator_id, originator_version, topic FROM labapplication_snapshots;
+```
+
+Run `make test` for unit tests and `make test-postgres` after `make up` for the real recorder rollback/deduplication test in a disposable database. See the [chapter-wide implementation notes](../README.md#event-sourcing-with-reliable-messaging).
 
 ## Follow the source code
 

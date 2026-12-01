@@ -144,7 +144,6 @@ services:
     depends_on:
       rabbit: {condition: service_healthy}
       order-db: {condition: service_healthy}
-      delivery: {condition: service_healthy}
       stream-bridge: {condition: service_started}
     ports: ["127.0.0.1:8211:8000"]
   accounting:

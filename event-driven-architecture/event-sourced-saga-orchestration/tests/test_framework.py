@@ -1,0 +1,25 @@
+"""Exercise the actual library (in-memory, no broker)."""
+from uuid import uuid4
+import pytest
+pytest.importorskip("eventsourcing")
+from lab.es_model import LabAggregate, LabApplication, originator_id
+
+
+def test_library_replay_and_snapshot():
+    oid = str(uuid4())
+    app = LabApplication(env={"PERSISTENCE_MODULE": "eventsourcing.popo"})
+    try:
+        aggregate = LabAggregate.first(oid, "Delivery", "delivery", "DeliveryCreated", {"order_id": oid})
+        aggregate.append("DeliveryStarted", {"order_id": oid})
+        app.save(aggregate)
+        assert aggregate.id == originator_id(oid)
+        assert app.repository.get(aggregate.id).state["status"] == "STARTED"
+        assert [s.originator_version for s in app.snapshots.get(aggregate.id)] == [2]
+        aggregate.append("DeliveryCompleted", {"order_id": oid})
+        app.save(aggregate)
+        restored = app.repository.get(aggregate.id)
+        assert restored.version == 3 and restored.state["status"] == "COMPLETED"
+        assert restored.state["event_id"] == aggregate.state["event_id"]
+        assert [e.event_type for e in app.events.get(aggregate.id)] == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
+    finally:
+        app.close()

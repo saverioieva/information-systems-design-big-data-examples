@@ -76,3 +76,28 @@ def test_delivery_projection_handles_duplicates_and_old_versions():
     assert doc["source_versions"]["delivery"] == 3
     assert doc["revision"] == 3
     assert "timeline" not in doc
+
+
+def test_exact_event_token_and_snapshot_restore():
+    import pytest
+    from lab.projection_rules import ProjectionNotReady
+    db = store()
+    created = event("integration.order.created", "order", 1, consumer_id="c", restaurant_id="r", total=18)
+    with pytest.raises(ProjectionNotReady):
+        db.find_order("o-1", event_id="order-1")
+    db.project(created)
+    assert db.find_order("o-1", event_id="order-1")["order_status"] == "PENDING"
+    with pytest.raises(ProjectionNotReady):
+        db.find_order("o-1", event_id="order-2")
+    checkpoint = db.save_checkpoint("orders.integration", {"0": 1})
+    approved = event("integration.order.approved", "order", 2)
+    db.project(approved)
+    assert db.find_order("o-1", event_id="order-2")["order_status"] == "APPROVED"
+    assert db.restore_checkpoint(checkpoint) == 1
+    assert db.find_order("o-1", event_id="order-1")["order_status"] == "PENDING"
+    with pytest.raises(ProjectionNotReady):
+        db.find_order("o-1", event_id="order-2")
+    assert not db.project(created)  # overlapping Kafka tail must be safe
+    assert db.project(approved)
+    assert db.find_order("o-1", event_id="order-2")["order_status"] == "APPROVED"
+    assert "timeline" not in db.orders.find_one({"_id": "o-1"})

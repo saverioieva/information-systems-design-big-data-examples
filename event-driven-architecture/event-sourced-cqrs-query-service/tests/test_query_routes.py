@@ -66,3 +66,16 @@ def test_public_query_routes_focus_on_two_find_order_strategies():
     paths = {route.path for route in query_api.router.routes
              if not route.path.startswith("/internal/")}
     assert paths == {"/find-order/{order_id}/composition", "/find-order/{order_id}/cqrs"}
+
+
+def test_required_event_token_is_reported_as_retryable_conflict():
+    from lab.projection_rules import ProjectionNotReady
+    class StubReadDB:
+        def find_order(self, oid, event_id=None):
+            assert oid == "o1" and event_id == "e1"
+            raise ProjectionNotReady(event_id)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(query_store=StubReadDB())))
+    with pytest.raises(HTTPException) as exc:
+        query_api.find_order_by_cqrs("o1", request, event_id="e1")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {"code": "PROJECTION_NOT_READY", "event_id": "e1", "retryable": True}

@@ -73,13 +73,11 @@ demo-catchup:
 # the MongoDB projection from the topic's EARLIEST RETAINED records.
 # Run demo-comparison first to create and consume sample records.
 rebuild-projection:
-	@set -e; trap 'docker compose start history >/dev/null' EXIT; \
-	 docker compose stop history; \
-	 docker compose run --rm --no-deps --entrypoint python history -m scripts.reset_history; \
-	 docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:19092 --group order-history-view --topic orders.integration --reset-offsets --to-earliest --execute; \
-	 docker compose start history; \
-	 trap - EXIT; \
-	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
+	docker compose stop history
+	docker compose run --rm --no-deps --build --entrypoint python history -m scripts.reset_history
+	docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:19092 --group order-history-view --topic orders.integration --reset-offsets --to-earliest --execute
+	docker compose start history
+	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
 
 inspect-query:
 	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.find({}, {_id:1, order_status:1, payment_status:1, kitchen_status:1, delivery_status:1, source_versions:1, processed_message_ids:1, revision:1, updated_at:1}).limit(10).forEach(printjson)'
@@ -107,3 +105,40 @@ demo-delivery-retry:
 	 docker compose run --rm --no-deps demo --scenario wait-delivery; \
 	 docker compose start delivery; \
 	 docker compose run --rm --no-deps demo --scenario show-delivery-retry
+
+# Inspect native framework snapshots (separate from CQRS projection checkpoints).
+.PHONY: inspect-snapshots
+inspect-snapshots:
+	docker compose exec -T order-db psql -U demo -d events -c "SELECT originator_id,originator_version,topic,convert_from(state,'UTF8')::jsonb AS snapshot FROM labapplication_snapshots ORDER BY originator_version DESC LIMIT 10"
+
+# Query API stays online while integration events are held in RabbitMQ.
+.PHONY: demo-consistency-token snapshot-projection rebuild-from-snapshots demo-snapshot-rebuild
+demo-consistency-token:
+	@set -e; trap 'docker compose start stream-bridge >/dev/null' EXIT; \
+	 docker compose stop stream-bridge; \
+	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.consistency_token stale; \
+	 docker compose start stream-bridge; \
+	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.consistency_token ready
+
+# The single History consumer must be stopped before copying state and offsets.
+snapshot-projection:
+	docker compose stop history
+	docker compose run --rm --no-deps --build --entrypoint python history -m scripts.projection_checkpoint save
+	docker compose start history
+
+# On failure leave History stopped; never resume with mismatched views/offsets.
+rebuild-from-snapshots:
+	docker compose stop history
+	docker compose run --rm --no-deps --build --entrypoint python history -m scripts.projection_checkpoint restore
+	docker compose start history
+	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
+
+demo-snapshot-rebuild:
+	$(MAKE) demo-comparison
+	$(MAKE) snapshot-projection
+	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario delivery-last
+	$(MAKE) rebuild-from-snapshots
+
+.PHONY: test-postgres
+test-postgres:
+	docker compose run --rm --build --no-deps --entrypoint python -e TEST_DATABASE_URL=postgresql://demo:demo@order-db:5432/events unit-tests -m pytest -q tests/test_framework_postgres.py

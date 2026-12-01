@@ -125,3 +125,15 @@ def test_schema_contract_parity():
                             for field, f in t.fields.items()}
         return result
     assert signatures(strawberry_gateway.schema._schema) == signatures(ariadne_gateway.schema)
+
+
+def test_projection_token_error(execute, monkeypatch):
+    def respond(req):
+        assert req.url.host == "history" and req.url.params["event_id"] == "e1"
+        return httpx.Response(409, json={"detail": {"code": "PROJECTION_NOT_READY", "event_id": "e1", "retryable": True}})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    result = execute('{orderView(orderId:"o1", eventId:"e1"){orderStatus}}')
+    assert result.data == {"orderView": None}
+    assert result.errors[0].extensions["code"] == "PROJECTION_NOT_READY"
+    assert result.errors[0].extensions["eventId"] == "e1"

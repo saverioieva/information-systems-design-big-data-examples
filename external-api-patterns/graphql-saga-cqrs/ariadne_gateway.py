@@ -14,8 +14,8 @@ async def resolve_order(*_, orderId):
     return await proxy.order(orderId)
 
 @query.field("orderView")
-async def resolve_order_view(*_, orderId):
-    return await proxy.order_view(orderId)
+async def resolve_order_view(*_, orderId, eventId=None):
+    return await proxy.order_view(orderId, eventId)
 
 @order_type.field("payment")
 async def resolve_payment(parent, info):

@@ -1,7 +1,7 @@
 # Schema-first contract. The code-first gateway generates the same shape.
 type OrderItem { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
 input OrderItemInput { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
-type ServiceState { status: String!, version: Int! }
+type ServiceState { status: String!, version: Int!, eventId: ID }
 type SagaState { status: String!, version: Int!, step: String!, pivotPassed: Boolean! }
 type SourceVersion { source: String!, version: Int! }
 type Order {
@@ -11,6 +11,7 @@ type Order {
   total: Float!
   status: String!
   version: Int!
+  eventId: ID
   items: [OrderItem!]!
   payment: ServiceState
   kitchen: ServiceState
@@ -31,7 +32,7 @@ type OrderView {
 }
 type Query {
   order(orderId: ID!): Order
-  orderView(orderId: ID!): OrderView
+  orderView(orderId: ID!, eventId: ID = null): OrderView
 }
 type Mutation {
   createOrder(consumerId: String!, restaurantId: String!, items: [OrderItemInput!]!, rejectKitchen: Boolean! = false, rejectAccount: Boolean! = false, rejectPayment: Boolean! = false): Order!

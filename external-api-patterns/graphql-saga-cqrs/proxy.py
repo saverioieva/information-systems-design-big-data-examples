@@ -7,14 +7,20 @@ URLS = {role: os.getenv(f"{role.upper()}_URL", f"http://{role}:8000")
         for role in ("order", "accounting", "kitchen", "delivery", "history", "orchestrator")}
 
 
-async def request(role, path, *, payload=None, method="GET", missing_ok=False):
+async def request(role, path, *, payload=None, method="GET", missing_ok=False, params=None):
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            response = await client.request(method, URLS[role] + path, json=payload)
+            response = await client.request(method, URLS[role] + path, json=payload, **({"params": params} if params is not None else {}))
     except httpx.RequestError as exc:
         raise GraphQLError(f"{role} service unavailable", extensions={"service": role}) from exc
     if response.status_code == 404 and missing_ok:
         return None
+    if response.status_code == 409 and role == "history":
+        detail = response.json().get("detail", {})
+        if isinstance(detail, dict) and detail.get("code") == "PROJECTION_NOT_READY":
+            raise GraphQLError("Projection has not incorporated the requested event",
+                               extensions={"code": "PROJECTION_NOT_READY", "eventId": detail.get("event_id"),
+                                           "retryable": True, "httpStatus": 409})
     if response.is_error:
         raise GraphQLError(f"{role}: HTTP {response.status_code}",
                            extensions={"service": role, "httpStatus": response.status_code})
@@ -26,7 +32,7 @@ def order_shape(data):
         return None
     return {"orderId": data["order_id"], "status": data["status"],
             "consumerId": data["consumer_id"], "restaurantId": data["restaurant_id"],
-            "total": data["total"], "version": data["version"],
+            "total": data["total"], "version": data["version"], "eventId": data.get("event_id"),
             "items": [{"menuItemId": i["menu_item_id"], "name": i["name"],
                        "price": i["price"], "quantity": i["quantity"]} for i in data.get("items", [])]}
 
@@ -47,7 +53,7 @@ async def status(role, order_id):
     endpoints = {"kitchen": "internal/tickets", "accounting": "internal/authorizations",
                  "delivery": "internal/deliveries", "orchestrator": "sagas"}
     data = await request(role, f"/{endpoints[role]}/{order_id}", missing_ok=True)
-    return None if data is None else {"status": data["status"], "version": data["version"]}
+    return None if data is None else {"status": data["status"], "version": data["version"], "eventId": data.get("event_id")}
 
 
 async def saga(order_id):
@@ -56,8 +62,9 @@ async def saga(order_id):
                                      "step": data["step"], "pivotPassed": data["pivot_passed"]}
 
 
-async def order_view(order_id):
-    data = await request("history", f"/find-order/{order_id}/cqrs", missing_ok=True)
+async def order_view(order_id, event_id=None):
+    data = await request("history", f"/find-order/{order_id}/cqrs", missing_ok=True,
+                         params={"event_id": event_id} if event_id is not None else None)
     if data is None:
         return None
     return {"orderId": data["order_id"], "consumerId": data.get("consumer_id"),
@@ -73,4 +80,4 @@ async def update_delivery(order_id, action):
     if action not in ("start", "complete"):
         raise ValueError("Unknown delivery action")
     data = await request("delivery", f"/deliveries/{order_id}/{action}", method="POST")
-    return {"status": data["status"], "version": data["version"]}
+    return {"status": data["status"], "version": data["version"], "eventId": data.get("event_id")}

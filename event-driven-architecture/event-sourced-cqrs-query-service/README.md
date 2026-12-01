@@ -13,9 +13,19 @@ The MongoDB projection stores **current query state**, not an event log. This is
 
 ## Persistence implementation: Event Store vs. read model
 
-The explicit Event Store in [`lab/storage.py`](lab/storage.py) uses `psycopg`, not the Python `eventsourcing` library. This makes the transaction boundary visible: `execute()` locks the aggregate head (`SELECT ... FOR UPDATE`), checks the Inbox for a repeated message ID, replays the stream with `evolve()`, evaluates the local command, and commits new events, the stream-head version, applicable Inbox records and Outbox intents together. Publishing to RabbitMQ happens separately; duplicate deliveries are possible. The store uses a unique `(aggregate_id, version)` constraint and does not implement the snapshot mechanism from the earlier Order lab.
+[`lab/es_model.py`](lab/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in `domain.py`; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
 
-The `events.aggregate_id` and `events.version` columns correspond to `originator_id` and `originator_version` in the [framework-based Event-Sourced Orders lab](../event-sourced-orders/). Likewise, `event_type` and `payload` correspond conceptually to the framework's `topic` and `state`, but use a different physical encoding. `event_id` identifies a stored event; `inbox.message_id` identifies an incoming message. See the [chapter-wide comparison](../README.md#event-sourcing-framework-based-vs-explicit-implementation).
+[`lab/storage.py`](lab/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
+
+In Adminer, **`labapplication_events`** is the authoritative table (`originator_id`, `originator_version`, `topic`, `state`, `notification_id`); **`labapplication_snapshots`** contains framework snapshots. The read-only SQL views `events` and `aggregate_heads` expose the business `event_type`, `payload` and current version for existing inspection commands. They are not duplicate stores or mutable tables. `topic` identifies the Python event class (`Created` / `Changed`); `event_type` identifies the business fact. `event_id` identifies a particular event; `originator_id` identifies its aggregate. Business UUIDs are used directly; the Saga's logical key `saga:<order-id>` maps to a deterministic UUID.
+
+```sql
+SELECT originator_id, originator_version, topic, convert_from(state,'UTF8')::jsonb AS state
+FROM labapplication_events ORDER BY notification_id;
+SELECT originator_id, originator_version, topic FROM labapplication_snapshots;
+```
+
+Run `make test` for unit tests and `make test-postgres` after `make up` for the real recorder rollback/deduplication test in a disposable database. See the [chapter-wide implementation notes](../README.md#event-sourcing-with-reliable-messaging).
 
 MongoDB here is not an alternative Event Store. The projection consumer materializes current order, payment, kitchen and delivery state from Kafka Integration Events. Its source versions, message IDs and revision are projection metadata, not an authoritative domain event history. This differs from the custom MongoDB Event Store in the standalone Order lab, which stores the aggregate event stream and snapshots.
 
@@ -83,7 +93,7 @@ flowchart LR
 
 The business workflow and Saga message contracts are identical to the standalone Orchestration lab. Only the external Kafka/MongoDB read side is added here. Delivery creation is a retriable Saga step; starting and completing delivery are independent local transactions.
 
-**Participant replies use the same Outbox-only strategy as the separate Orchestration lab:** the authoritative participant `events` table contains `AccountValidated`, `AccountAuthorized`, `TicketCreated`, `TicketApproved` and similar domain events; reply envelopes (`reply.*`) are stored in `outbox`, not as `SagaReplyRequested` pseudo-events. The latter technique is a valid alternative discussed in the lecture slides, but not implemented here. The CQRS Kafka bridge publishes **integration events**, not Saga reply messages.
+**Participant replies use the same Outbox-only strategy as the separate Orchestration lab:** the authoritative participant `events` inspection view contains `AccountValidated`, `AccountAuthorized`, `TicketCreated`, `TicketApproved` and similar domain events; reply envelopes (`reply.*`) are stored in `outbox`, not as `SagaReplyRequested` pseudo-events. The latter technique is a valid alternative discussed in the lecture slides, but not implemented here. The CQRS Kafka bridge publishes **integration events**, not Saga reply messages.
 
 ## Create Order workflow and transaction types
 
@@ -148,7 +158,7 @@ GET /find-order/{order_id}/cqrs          # local MongoDB projection
 
 ### Updating from the previous workflow
 
-The new workflow changes the event vocabulary, durable RabbitMQ routing and persisted Saga state. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-aligned`, `saga-choreography-aligned`, or `cqrs-aligned`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
+The new framework-backed storage schema is incompatible with the earlier explicit SQL Event Store. The workflow also has its revised event vocabulary and routing. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-framework`, `saga-choreography-framework`, or `cqrs-framework`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
 For ordinary source-only updates, `make up` rebuilds the service images and comparison targets rebuild the tools-profile `demo` image (`--build`). If needed, use `docker compose build demo`. Rebuilding images alone does not migrate old event streams or pending messages.
 
 Use **Kafbat Kafka UI** at **<http://localhost:8087>** to inspect `orders.integration`, its three partitions, keyed records, the `order-history-view` group and lag. RabbitMQ Management remains at **<http://localhost:15683>** (`lab` / `lab`). The source-service Swagger ports are `8211` (Order), `8212` (Accounting), `8213` (Kitchen), `8214` (Orchestrator), and `8216` (Delivery).
@@ -198,7 +208,7 @@ The initial status is `PENDING`. Query Saga Swagger `GET /sagas/{order_id}` unti
 
 ### Browse the five PostgreSQL Event Stores using Adminer
 
-Open <http://localhost:8184>, select PostgreSQL, server `order-db`, `accounting-db`, `kitchen-db`, `delivery-db` or `saga-db`, database `events`, user/password `demo` / `demo`. Inspect the `events` table using the following SQL (the Saga stream ID is `saga:<ORDER_ID>`):
+Open <http://localhost:8184>, select PostgreSQL, server `order-db`, `accounting-db`, `kitchen-db`, `delivery-db` or `saga-db`, database `events`, user/password `demo` / `demo`. Inspect the read-only `events` view using the following SQL (the Saga stream ID is `saga:<ORDER_ID>`):
 
 ```sql
 SELECT aggregate_id, version, event_type, payload, occurred_at
@@ -323,7 +333,7 @@ sequenceDiagram
 
 Each `order_history` MongoDB document contains a **denormalized current-state view**: `order_status`, `payment_status`, `kitchen_status`, `delivery_status`, `consumer_id`, `restaurant_id`, and `total`. For example, after a successful Saga, the business statuses indicate success (`APPROVED`, `AUTHORIZED`, `APPROVED`, `CREATED`). The projection may lag at any intermediate state, including `NOT_STARTED` for Delivery. These fields are updated as Integration Events arrive, rather than assembled from source APIs at query time.
 
-The document also contains technical metadata: `processed_message_ids` (deduplication), `source_versions` (one checkpoint per source Aggregate), `revision` (optimistic concurrency counter), and `updated_at`. Projection updates use an atomic conditional **single-document compare-and-swap**. A duplicate message does not increment the revision; a delayed older record cannot overwrite newer state, although a late creation event can fill missing order metadata. No multi-document transaction is needed for this one-order read model. The internal projection statistics count orders and distinct processed messages, not stored events.
+The document also contains the latest query-side `aggregate_snapshots` and technical metadata: `processed_message_ids` (deduplication), `source_versions` (one checkpoint per source Aggregate), `revision` (optimistic concurrency counter), and `updated_at`. Projection updates use an atomic conditional **single-document compare-and-swap**. A duplicate message does not increment the revision; a delayed older record cannot overwrite newer state, although a late creation event can fill missing order metadata. No multi-document transaction is needed for this one-order read model. The internal projection statistics count orders and distinct processed messages, not stored events.
 
 **Storage boundaries:** PostgreSQL owns the authoritative domain events, Kafka retains the Integration Events used for streaming and replay, and MongoDB stores the current state needed by the query. The read model does not copy the event history. The in-document message-ID list is deliberately simple and grows with distinct messages; a production system would need a deduplication retention strategy or a separate Inbox, taking atomicity and MongoDB's document size limit into account.
 
@@ -343,6 +353,40 @@ This **stops the Kafka consumer**, clears **only** MongoDB's derived history doc
 
 **Critical limitation:** Kafka retention is finite unless configured otherwise. Replaying from the earliest *retained* Kafka offset can reconstruct a complete view only while the required Integration Event history is still available. A production rebuild needs a retained authoritative event archive, a durable source replay mechanism, or a coordinated snapshot/backfill strategy. This differs from the **unbounded local Event Store stream replay** demonstrated in lab 02.
 
+## Exact-event consistency tokens (read-your-writes)
+
+The command returns `event_id`, the UUID of its committed Domain Event. The same UUID becomes `message_id` in the Integration Event. A no-op retry returns the latest existing event ID, not an invented event. The query checks the marker and the view in a **single MongoDB document read**.
+
+```bash
+make demo-consistency-token
+```
+
+The automated demo pauses and resumes only `stream-bridge`, not the Query API. To repeat the experiment manually, run `docker compose stop stream-bridge`. Create a fresh order in Order Swagger (`http://localhost:8211/docs`, `POST /orders`); copy its `order_id` and `event_id`. In History Swagger (`http://localhost:8215/docs`), select `GET /find-order/{order_id}/cqrs`, fill in both fields and execute. The automated demo shows HTTP 409 while the bridge is stopped. Run `docker compose start stream-bridge` and repeat the **same query with the same token**; once consumed, the result is HTTP 200.
+
+```json
+{"detail": {"code": "PROJECTION_NOT_READY", "event_id": "<EVENT_ID>", "retryable": true}}
+```
+
+Without a token the original eventually consistent semantics remain (404 if no view, possibly stale 200 otherwise). A token proves only that the specified event for that order has been incorporated; it does not wait for Saga completion, unrelated events or a globally consistent snapshot. Unknown/mismatched IDs also return 409; clients should bound their retries. In Kafka UI compare the token with the Integration Event `message_id`. In Mongo Express inspect `processed_message_ids`.
+
+## Query-side aggregate snapshots and incremental rebuild
+
+The Kafka handler in `lab/kafka_worker.py` passes **incremental** Integration Events to `QueryStore.project()`. Producers do not send snapshots. [`lab/projection_snapshot.py`](lab/projection_snapshot.py) defines a local `SourceProjection` aggregate per source and order. The handler restores its latest framework `Snapshot`, applies the next observation, updates the projected fields, and saves a new snapshot. Source versions and the local framework version are distinct. The `aggregate_snapshots` field holds at most one snapshot per source; the same conditional MongoDB update stores the view, snapshot, deduplication ID and revision. Kafka offsets are committed only after that succeeds. There is no event timeline or replicated authoritative Event Store.
+
+This lab's out-of-order rule is safe for its specific status-replacement events and immutable order-creation metadata; arbitrary incremental deltas require gap detection and recovery. The query-side snapshot contains only query-relevant source state, not the producer's private aggregate. It is not the PostgreSQL snapshot used to accelerate command-side replay.
+
+```bash
+make demo-snapshot-rebuild
+```
+
+The demo creates an approved order, captures an offline checkpoint, starts and completes its delivery, then rebuilds the view from that checkpoint and the subsequent Kafka records. Inspect Mongo Express (`http://localhost:8187`), database `order_history`:
+
+- `order_history`: current materialized state and per-source snapshots.
+- `aggregate_snapshots`: one checkpoint generation of local source snapshots and deduplication metadata, without copied business view columns.
+- `projection_checkpoints`: active generation and next committed Kafka offset per partition.
+
+`make snapshot-projection` stops History briefly, saves all local source snapshots and the committed next offsets, then resumes History. `make rebuild-from-snapshots` stops History, validates the checkpoint and Kafka retention, reconstructs the derived view, resets offsets to the checkpoint positions and restarts History to consume the tail. It compares the last demo order against live services. A record applied before shutdown but not committed can be replayed safely because the snapshot also preserves exact message IDs. If restore fails, History is intentionally left stopped; rerun the restore or perform a full replay only if all required Kafka records remain. Never manually reset offsets while the consumer is running. This is a coordinated offline teaching checkpoint, not a distributed atomic backup or an online projection migration; large deployments need streaming/batched checkpoints and retention planning.
+
 ## What to inspect in the code
 
 | Concern | File |
@@ -357,6 +401,8 @@ This **stops the Kafka consumer**, clears **only** MongoDB's derived history doc
 | RabbitMQ → Kafka bridge with delivery confirmation | [`lab/stream_bridge.py`](lab/stream_bridge.py) |
 | Consumer group, manual Kafka commits | [`lab/kafka_worker.py`](lab/kafka_worker.py) |
 | MongoDB materialized order view and deduplication | [`lab/read_model.py`](lab/read_model.py) |
+| Framework aggregate snapshots on the query side | [`lab/projection_snapshot.py`](lab/projection_snapshot.py) |
+| Checkpoint and Kafka tail replay | [`scripts/projection_checkpoint.py`](scripts/projection_checkpoint.py) |
 | Integration Event → projected fields | [`lab/projection_rules.py`](lab/projection_rules.py) |
 | API Composition and CQRS query endpoints | [`lab/query_api.py`](lab/query_api.py) |
 | Demo comparison, outage and catch-up | [`scripts/compare.py`](scripts/compare.py) |

@@ -1,37 +1,31 @@
-"""Each service owns its PostgreSQL database: Event Store + Inbox + Outbox.
+"""Framework PostgreSQL recorder + atomic Inbox/Outbox extension.
 
-The single local transaction is the correctness boundary. Publishing happens
-later and may happen more than once, so the recipient Inbox is mandatory.
+The Python eventsourcing library owns aggregate persistence and snapshots.
+The recorder hook adds messaging records within the SAME local transaction.
+RabbitMQ publication is deliberately outside that transaction.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import deepcopy
 from typing import Any, Callable
 from uuid import uuid4
+import logging
 import os
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
+from eventsourcing.application import AggregateNotFoundError
+from eventsourcing.postgres import PostgresApplicationRecorder
+from eventsourcing.persistence import IntegrityError
 
-from lab.domain import Decision, evolve, integration_message
+from lab.domain import Decision, integration_message
+from lab.es_model import LabAggregate, LabApplication, originator_id
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS aggregate_heads (
-    aggregate_id TEXT PRIMARY KEY,
-    aggregate_type TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS events (
-    event_id UUID PRIMARY KEY,
-    aggregate_id TEXT NOT NULL,
-    aggregate_type TEXT NOT NULL,
-    version INTEGER NOT NULL,
-    event_type TEXT NOT NULL,
-    payload JSONB NOT NULL,
-    occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE(aggregate_id, version)
-);
-CREATE INDEX IF NOT EXISTS ix_events_stream ON events(aggregate_id, version);
 CREATE TABLE IF NOT EXISTS inbox (
     message_id UUID PRIMARY KEY,
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -47,92 +41,179 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox(outbox_id) WHERE published_at IS NULL;
 """
 
+# Read-only teaching views over the framework's actual serialized event table.
+# No second event store or mutable stream head is maintained.
+VIEWS = """
+CREATE OR REPLACE VIEW events AS
+SELECT (decoded->>'event_id')::uuid AS event_id,
+       decoded->>'aggregate_id' AS aggregate_id,
+       decoded->>'aggregate_type' AS aggregate_type,
+       originator_version AS version,
+       decoded->>'event_type' AS event_type,
+       decoded->'payload' AS payload,
+       (decoded->'timestamp'->>'_data_')::timestamptz AS occurred_at,
+       originator_id, topic, notification_id
+FROM (SELECT *, convert_from(state, 'UTF8')::jsonb AS decoded
+      FROM labapplication_events) AS native;
+CREATE OR REPLACE VIEW aggregate_heads AS
+SELECT aggregate_id, aggregate_type, max(version) AS version
+FROM events GROUP BY aggregate_id, aggregate_type;
+"""
+
+
+class DuplicateDelivery(Exception):
+    pass
+
+
+class ConcurrentDecision(Exception):
+    pass
+
+
+class MessagingRecorder(PostgresApplicationRecorder):
+    """The 9.4.4 recorder invokes this hook inside its insert transaction."""
+    def _insert_events(self, curs, stored_events, **kwargs):
+        stream = kwargs.get("stream_id")
+        if stream is None:
+            raise ValueError("Every lab write requires its expected stream version")
+        # Claim Inbox and validate expected version even for a reply-only write.
+        # An advisory xact lock serializes decisions on this stream, including
+        # commands producing zero events. The library's PK is a second safeguard.
+        curs.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(stream),))
+        message_id = kwargs.get("inbound_id")
+        if message_id is not None:
+            curs.execute("INSERT INTO inbox(message_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING message_id",
+                         (message_id,))
+            if curs.fetchone() is None:
+                raise DuplicateDelivery(message_id)
+        curs.execute("SELECT coalesce(max(originator_version), 0) AS version "
+                     "FROM labapplication_events WHERE originator_id=%s", (stream,))
+        if curs.fetchone()["version"] != kwargs["expected_version"]:
+            raise ConcurrentDecision(str(stream))
+        for msg in kwargs.get("outgoing", []):
+            curs.execute("INSERT INTO outbox(message_id,routing_key,payload) VALUES (%s,%s,%s) "
+                         "ON CONFLICT(message_id) DO NOTHING",
+                         (msg["message_id"], msg["type"], Jsonb(msg)))
+        super()._insert_events(curs, stored_events, **kwargs)
+
 
 class EventStore:
     def __init__(self, url: str | None = None):
         self.url = url or os.environ["DATABASE_URL"]
+        self._app = None
 
     @contextmanager
     def connection(self):
         with psycopg.connect(self.url, autocommit=True) as connection:
             yield connection
 
+    @property
+    def app(self):
+        if self._app is None:
+            config = conninfo_to_dict(self.url)
+            self._app = LabApplication(env={
+                "PERSISTENCE_MODULE": "eventsourcing.postgres",
+                "APPLICATION_RECORDER_TOPIC": "lab.storage:MessagingRecorder",
+                "POSTGRES_DBNAME": config["dbname"], "POSTGRES_HOST": config["host"],
+                "POSTGRES_PORT": config.get("port", "5432"), "POSTGRES_USER": config["user"],
+                "POSTGRES_PASSWORD": config.get("password", ""),
+                "POSTGRES_POOL_SIZE": "2", "POSTGRES_MAX_OVERFLOW": "2",
+                "POSTGRES_CONNECT_TIMEOUT": "5", "IS_SNAPSHOTTING_ENABLED": "y",
+            })
+        return self._app
+
+    def close(self):
+        if self._app is not None:
+            self._app.close()
+            self._app = None
+
     def ensure_schema(self) -> None:
         with self.connection() as connection:
+            # Refuse to silently start with an incompatible, previous custom store.
+            legacy = connection.execute("SELECT relkind FROM pg_class WHERE oid=to_regclass('public.events')").fetchone()
+            if legacy and legacy[0] != "v":
+                raise RuntimeError("Legacy custom Event Store detected. Use a fresh project or back up and reset the lab.")
             connection.execute(SCHEMA)
+        _ = self.app  # framework creates native event and snapshot tables
+        with self.connection() as connection:
+            connection.execute(VIEWS)
+
+    def _load(self, aggregate_id):
+        try:
+            return self.app.repository.get(originator_id(aggregate_id))
+        except AggregateNotFoundError:
+            return None
 
     @staticmethod
-    def _history(connection, aggregate_id: str) -> list[dict[str, Any]]:
-        rows = connection.execute(
-            "SELECT event_id, version, event_type, payload FROM events WHERE aggregate_id=%s ORDER BY version",
-            (aggregate_id,),
-        ).fetchall()
-        return [{"event_id": str(eid), "version": version, "type": kind, "data": payload}
-                for eid, version, kind, payload in rows]
+    def _state(aggregate):
+        return deepcopy(aggregate.state) if aggregate is not None else {"exists": False, "version": 0}
 
-    def read(self, role: str, aggregate_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def read(self, role: str, aggregate_id: str, *, include_history: bool = True):
+        aggregate = self._load(aggregate_id)
+        if aggregate is not None and aggregate.role != role:
+            raise RuntimeError("Aggregate role mismatch")
+        history = []
+        if aggregate is not None and include_history:
+            # Only the explicit /events endpoint needs the full event stream.
+            history = [{"event_id": ev.event_id, "version": ev.originator_version,
+                        "type": ev.event_type, "data": ev.payload}
+                       for ev in self.app.events.get(aggregate.id, lte=aggregate.version)]
+        return self._state(aggregate), history
+
+    def _seen(self, message_id):
+        if message_id is None:
+            return False
         with self.connection() as connection:
-            history = self._history(connection, aggregate_id)
-        return evolve(role, history), history
+            return connection.execute("SELECT 1 FROM inbox WHERE message_id=%s", (message_id,)).fetchone() is not None
 
     def execute(self, *, role: str, aggregate_type: str, aggregate_id: str,
-                message_id: str | None, decide: Callable[[dict[str, Any]], Decision]) -> tuple[dict[str, Any], bool]:
-        """Atomic: lock stream, deduplicate delivery, append events and messages."""
-        with self.connection() as connection:
-            with connection.transaction():
-                connection.execute(
-                    "INSERT INTO aggregate_heads(aggregate_id, aggregate_type, version) "
-                    "VALUES (%s,%s,0) ON CONFLICT DO NOTHING",
-                    (aggregate_id, aggregate_type),
-                )
-                head = connection.execute(
-                    "SELECT version FROM aggregate_heads WHERE aggregate_id=%s FOR UPDATE",
-                    (aggregate_id,),
-                ).fetchone()
-                if message_id is not None and connection.execute(
-                    "SELECT 1 FROM inbox WHERE message_id=%s", (message_id,),
-                ).fetchone():
-                    return evolve(role, self._history(connection, aggregate_id)), False
-                history = self._history(connection, aggregate_id)
-                state = evolve(role, history)
-                if int(head[0]) != state["version"]:
-                    raise RuntimeError("Event stream version and head version disagree")
-                decision = decide(state)
-                version = state["version"]
-                for kind, payload in decision.events:
-                    version += 1
-                    event_id = str(uuid4())
-                    connection.execute(
-                        "INSERT INTO events(event_id,aggregate_id,aggregate_type,version,event_type,payload) "
-                        "VALUES (%s,%s,%s,%s,%s,%s)",
-                        (event_id, aggregate_id, aggregate_type, version, kind, Jsonb(payload)),
-                    )
-                    if role != "orchestrator":
-                        integration = integration_message(role, kind, aggregate_id, version, event_id, payload)
-                        if integration:
-                            self._enqueue(connection, integration)
-                connection.execute(
-                    "UPDATE aggregate_heads SET version=%s WHERE aggregate_id=%s",
-                    (version, aggregate_id),
-                )
-                for outgoing in decision.messages:
-                    self._enqueue(connection, outgoing)
-                if message_id is not None:
-                    connection.execute("INSERT INTO inbox(message_id) VALUES (%s)", (message_id,))
-                if decision.events:
-                    for kind, payload in decision.events:
-                        history.append({"version": state["version"] + 1, "type": kind, "data": payload})
-                        state["version"] += 1
-                    state = evolve(role, history)
-                return state, True
-
-    @staticmethod
-    def _enqueue(connection, msg: dict[str, Any]):
-        connection.execute(
-            "INSERT INTO outbox(message_id,routing_key,payload) VALUES (%s,%s,%s) "
-            "ON CONFLICT(message_id) DO NOTHING",
-            (msg["message_id"], msg["type"], Jsonb(msg)),
-        )
+                message_id: str | None, decide: Callable[[dict[str, Any]], Decision]):
+        """Retry a conflicting decision against a fresh framework repository read."""
+        for _ in range(10):
+            if self._seen(message_id):
+                return self._state(self._load(aggregate_id)), False
+            aggregate = self._load(aggregate_id)
+            if aggregate is not None and aggregate.role != role:
+                raise RuntimeError("Aggregate role mismatch")
+            state = self._state(aggregate)
+            expected = state["version"]
+            decision = decide(state)
+            outgoing = []
+            for i, (kind, payload) in enumerate(decision.events, start=1):
+                eid = str(uuid4())
+                if aggregate is None:
+                    aggregate = LabAggregate.first(aggregate_id, aggregate_type, role, kind, payload, eid)
+                else:
+                    aggregate.append(kind, payload, eid)
+                integration = integration_message(role, kind, aggregate_id, expected + i, eid, payload)
+                if integration is not None:
+                    outgoing.append(integration)
+            outgoing.extend(decision.messages)
+            # EventStore.put() invokes our recorder even with an empty event list.
+            # Keep snapshotting outside the write transaction: snapshots are derived,
+            # never part of correctness. A snapshot failure must not undo the command.
+            pending = aggregate.collect_events() if aggregate is not None else []
+            try:
+                self.app.events.put(pending, stream_id=originator_id(aggregate_id),
+                                    expected_version=expected, inbound_id=message_id, outgoing=outgoing)
+            except DuplicateDelivery:
+                return self._state(self._load(aggregate_id)), False
+            except ConcurrentDecision:
+                continue
+            except IntegrityError:
+                # Only retry a conflict if another write actually advanced this stream.
+                if self._seen(message_id):
+                    return self._state(self._load(aggregate_id)), False
+                if self._state(self._load(aggregate_id))["version"] != expected:
+                    continue
+                raise
+            for ev in pending:
+                if ev.originator_version % self.app.snapshotting_intervals[LabAggregate] == 0:
+                    try:
+                        self.app.take_snapshot(ev.originator_id, version=ev.originator_version)
+                    except Exception:
+                        log.exception("Optional snapshot failed; committed events remain authoritative")
+            return self._state(aggregate), True
+        raise RuntimeError("Concurrent decisions did not converge")
 
     def send_pending(self, publish: Callable[[str, dict[str, Any]], None], batch: int = 50) -> int:
         """Broker confirmation happens before marking sent; crash => safe redelivery."""

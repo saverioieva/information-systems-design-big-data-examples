@@ -23,6 +23,7 @@ class OrderItemInput:
 class ServiceState:
     status: str
     version: int
+    event_id: Optional[strawberry.ID] = None
 
 @strawberry.type
 class SagaState:
@@ -45,6 +46,7 @@ class Order:
     status: str
     version: int
     items: list[OrderItem]
+    event_id: Optional[strawberry.ID] = None
 
     @strawberry.field
     async def payment(self) -> Optional[ServiceState]:
@@ -83,14 +85,14 @@ def to_order(data):
         return None
     return Order(order_id=data["orderId"], consumer_id=data["consumerId"],
                  restaurant_id=data["restaurantId"], total=data["total"],
-                 status=data["status"], version=data["version"],
+                 status=data["status"], version=data["version"], event_id=data.get("eventId"),
                  items=[OrderItem(menu_item_id=i["menuItemId"], name=i["name"],
                                   price=i["price"], quantity=i["quantity"]) for i in data["items"]])
 
 
 async def service_state(role, order_id):
     data = await proxy.status(role, order_id)
-    return None if data is None else ServiceState(**data)
+    return None if data is None else ServiceState(status=data["status"], version=data["version"], event_id=data.get("eventId"))
 
 @strawberry.type
 class Query:
@@ -99,8 +101,8 @@ class Query:
         return to_order(await proxy.order(order_id))
 
     @strawberry.field
-    async def order_view(self, order_id: strawberry.ID) -> Optional[OrderView]:
-        data = await proxy.order_view(order_id)
+    async def order_view(self, order_id: strawberry.ID, event_id: Optional[strawberry.ID] = None) -> Optional[OrderView]:
+        data = await proxy.order_view(order_id, event_id)
         if data is None:
             return None
         return OrderView(order_id=data["orderId"], consumer_id=data["consumerId"],
@@ -122,11 +124,13 @@ class Mutation:
 
     @strawberry.mutation
     async def start_delivery(self, order_id: strawberry.ID) -> ServiceState:
-        return ServiceState(**await proxy.update_delivery(order_id, "start"))
+        data = await proxy.update_delivery(order_id, "start")
+        return ServiceState(status=data["status"], version=data["version"], event_id=data.get("eventId"))
 
     @strawberry.mutation
     async def complete_delivery(self, order_id: strawberry.ID) -> ServiceState:
-        return ServiceState(**await proxy.update_delivery(order_id, "complete"))
+        data = await proxy.update_delivery(order_id, "complete")
+        return ServiceState(status=data["status"], version=data["version"], event_id=data.get("eventId"))
 
 schema = strawberry.Schema(query=Query, mutation=Mutation)
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)

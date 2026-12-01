@@ -1,7 +1,7 @@
-"""Explicit event replay and pure decision logic for independent aggregates.
+"""Pure business decisions and event application for independent aggregates.
 
-This intentionally small implementation makes the process(command) / apply(event)
-mechanics visible after the preceding lab's framework-backed example.
+The eventsourcing adapter invokes apply() when native Aggregate events mutate
+state. The pure evolve() helper remains useful for business-rule unit tests.
 """
 from __future__ import annotations
 

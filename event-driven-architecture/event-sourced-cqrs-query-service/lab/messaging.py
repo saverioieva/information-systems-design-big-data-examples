@@ -43,10 +43,13 @@ class MessageWorker:
             connection = None
             try:
                 connection, channel = self._channel()
-                queue_name = f"es.saga.{self.role}"
-                channel.queue_declare(queue=queue_name, durable=True)
-                for binding in BINDINGS[self.role]:
-                    channel.queue_bind(exchange=EXCHANGE, queue=queue_name, routing_key=binding)
+                # Declare all participant queues before accepting commands.
+                # A temporarily offline consumer must not lose its messages.
+                for role, bindings in BINDINGS.items():
+                    queue_name = f"es.saga.{role}"
+                    channel.queue_declare(queue=queue_name, durable=True)
+                    for binding in bindings:
+                        channel.queue_bind(exchange=EXCHANGE, queue=queue_name, routing_key=binding)
                 break
             except Exception:
                 if attempt == 29:
