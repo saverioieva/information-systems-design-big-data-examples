@@ -1,106 +1,82 @@
-"""Dedicated Saga participant adapters: wire command -> local Aggregate command.
-
-Each service owns an inbound Saga handler; RabbitMQ commands are NOT applied as
-Aggregate events. They are translated into domain commands and validated by
-process(command), then the application layer registers the reply reliably
-in its Outbox (default) or as a SagaReplyRequestedEvent (optional demo).
-"""
-from __future__ import annotations
-
-from typing import Any
-
+"""Inbound Saga adapters: local domain decisions, durable outcome replies."""
 from lab.application import AggregateApplicationService
-from lab.domain import (AuthorizeAccount, VoidAuthorization, PrepareTicket,
-                        ApproveOrder, CancelOrder, message)
+from lab.domain import (ValidateAccount, AuthorizeAccount, CreateTicket, ApproveTicket,
+                        RejectTicket, ApproveOrder, CancelOrder, CreateDelivery, message)
 from lab.orchestration import advance_saga
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from lab.storage import EventStore
 
 
-def _reply(kind: str, original: dict[str, Any], **data: Any) -> dict[str, Any]:
-    return message(kind, original["order_id"], data, saga_id=original.get("saga_id", ""),
-                   seed=original["message_id"])
+def _execute(store, role, aggregate_type, incoming, command, reply_type):
+    def reply_for(state):
+        kind = reply_type(state) if callable(reply_type) else reply_type
+        return message(kind, incoming["order_id"], {}, saga_id=incoming.get("saga_id", ""),
+                       seed=incoming["message_id"])
+
+    _, fresh = AggregateApplicationService(store, role, aggregate_type).execute(
+        command, message_id=incoming["message_id"], reply_for=reply_for)
+    return fresh
 
 
 class AccountingSagaHandler:
-    def handle(self, store: EventStore, incoming: dict[str, Any]) -> bool:
-        oid = incoming["order_id"]
-        data = incoming.get("data", {})
-        kind = incoming["type"]
-        if kind == "command.account.authorize":
-            command = AuthorizeAccount(oid, float(data["amount"]))
-            reply = _reply("reply.account.authorized", incoming,
-                           restaurant_id=data.get("restaurant_id", "demo-restaurant"),
-                           reject=bool(data.get("reject", False)))
-        elif kind == "command.account.void":
-            command = VoidAuthorization(oid)
-            reply = _reply("reply.account.voided", incoming)
+    def handle(self, store, incoming):
+        oid, kind, data = incoming["order_id"], incoming["type"], incoming["data"]
+        if kind == "command.account.validate":
+            command = ValidateAccount(oid, data)
+            # Later retries of validation report its original decision, not a payment failure.
+            reply = lambda s: "reply.account.invalid" if s["status"] == "INVALID" else "reply.account.validated"
+        elif kind == "command.account.authorize":
+            command = AuthorizeAccount(oid, float(data["amount"]), bool(data.get("reject")))
+            reply = lambda s: "reply.account.declined" if s["status"] == "DECLINED" else "reply.account.authorized"
         else:
             raise ValueError(f"Unknown Accounting Saga command: {kind}")
-        _, fresh = AggregateApplicationService(store, "accounting", "AccountAuthorization").execute(
-            command, message_id=incoming["message_id"], reply_for=lambda _state: reply,
-        )
-        return fresh
+        return _execute(store, "accounting", "AccountAuthorization", incoming, command, reply)
 
 
 class KitchenSagaHandler:
-    def handle(self, store: EventStore, incoming: dict[str, Any]) -> bool:
-        if incoming["type"] != "command.kitchen.prepare":
-            raise ValueError(f"Unknown Kitchen Saga command: {incoming['type']}")
-        data = incoming.get("data", {})
-        command = PrepareTicket(incoming["order_id"], data.get("restaurant_id", "demo-restaurant"),
-                                bool(data.get("reject", False)))
-
-        def choose_reply(state):
-            # A previously decided ticket status wins over repeated commands.
-            rejected = (state.get("status") == "REJECTED" or
-                        (not state["exists"] and command.reject))
-            return _reply("reply.kitchen.rejected" if rejected else "reply.kitchen.accepted", incoming)
-
-        _, fresh = AggregateApplicationService(store, "kitchen", "KitchenTicket").execute(
-            command, message_id=incoming["message_id"], reply_for=choose_reply,
-        )
-        return fresh
+    def handle(self, store, incoming):
+        oid, kind, data = incoming["order_id"], incoming["type"], incoming["data"]
+        if kind == "command.kitchen.create":
+            command = CreateTicket(oid, data["restaurant_id"], bool(data.get("reject")), data)
+            reply = lambda s: "reply.kitchen.creation_failed" if s.get("creation_failed") else "reply.kitchen.created"
+        elif kind == "command.kitchen.approve":
+            command, reply = ApproveTicket(oid), "reply.kitchen.approved"
+        elif kind == "command.kitchen.reject":
+            command, reply = RejectTicket(oid), "reply.kitchen.rejected"
+        else:
+            raise ValueError(f"Unknown Kitchen Saga command: {kind}")
+        return _execute(store, "kitchen", "KitchenTicket", incoming, command, reply)
 
 
 class OrderSagaHandler:
-    def handle(self, store: EventStore, incoming: dict[str, Any]) -> bool:
-        kind = incoming["type"]
-        oid = incoming["order_id"]
+    def handle(self, store, incoming):
+        oid, kind = incoming["order_id"], incoming["type"]
         if kind == "command.order.approve":
-            command, reply_kind = ApproveOrder(oid), "reply.order.approved"
+            command, reply = ApproveOrder(oid), "reply.order.approved"
         elif kind == "command.order.cancel":
-            command, reply_kind = CancelOrder(oid), "reply.order.cancelled"
+            command, reply = CancelOrder(oid), "reply.order.cancelled"
         else:
             raise ValueError(f"Unknown Order Saga command: {kind}")
-        reply = _reply(reply_kind, incoming)
-        _, fresh = AggregateApplicationService(store, "order", "Order").execute(
-            command, message_id=incoming["message_id"], reply_for=lambda _state: reply,
-        )
-        return fresh
+        return _execute(store, "order", "Order", incoming, command, reply)
+
+
+class DeliverySagaHandler:
+    def handle(self, store, incoming):
+        if incoming["type"] != "command.delivery.create":
+            raise ValueError("Delivery accepts only the CreateDelivery Saga command")
+        return _execute(store, "delivery", "Delivery", incoming,
+                        CreateDelivery(incoming["order_id"]), "reply.delivery.created")
 
 
 class SagaOrchestratorHandler:
-    def handle(self, store: EventStore, incoming: dict[str, Any]) -> bool:
-        # The Orchestrator consumes a business notification and Saga replies,
-        # while participants consume COMMANDS and decide their own domain events.
-        kind = incoming["type"]
+    def handle(self, store, incoming):
+        kind, oid = incoming["type"], incoming["order_id"]
         if kind != "order.created" and not kind.startswith("reply."):
-            raise ValueError(f"Unknown Saga Orchestrator message: {kind}")
-        oid = incoming["order_id"]
-        _, fresh = store.execute(
-            role="orchestrator", aggregate_type="SagaOrchestrator",
+            raise ValueError(f"Unexpected Saga message: {kind}")
+        _, fresh = store.execute(role="orchestrator", aggregate_type="SagaOrchestrator",
             aggregate_id=f"saga:{oid}", message_id=incoming["message_id"],
-            decide=lambda state: advance_saga(incoming, state),
-        )
+            decide=lambda state: advance_saga(incoming, state))
         return fresh
 
 
-HANDLERS = {
-    "order": OrderSagaHandler(),
-    "accounting": AccountingSagaHandler(),
-    "kitchen": KitchenSagaHandler(),
-    "orchestrator": SagaOrchestratorHandler(),
-}
+HANDLERS = {"order": OrderSagaHandler(), "accounting": AccountingSagaHandler(),
+            "kitchen": KitchenSagaHandler(), "delivery": DeliverySagaHandler(),
+            "orchestrator": SagaOrchestratorHandler()}

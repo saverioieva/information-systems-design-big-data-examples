@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from lab.handlers import create_order
+from lab.application import AggregateApplicationService
+from lab.domain import StartDelivery, CompleteDelivery
 from lab.messaging import MessageWorker
 from lab.storage import EventStore
 
@@ -29,6 +31,8 @@ class CreateOrder(BaseModel):
     restaurant_id: str = Field(min_length=1)
     items: list[Item] = Field(min_length=1)
     reject_kitchen: bool = False
+    reject_account: bool = False
+    reject_payment: bool = False
 
 
 @asynccontextmanager
@@ -105,6 +109,40 @@ def internal_ticket(order_id: str):
     if ROLE != "kitchen":
         raise HTTPException(status_code=404)
     return _get("kitchen", order_id)[0]
+
+
+@app.get("/internal/deliveries/{order_id}")
+def internal_delivery(order_id: str):
+    if ROLE != "delivery":
+        raise HTTPException(status_code=404)
+    return _get("delivery", order_id)[0]
+
+
+@app.get("/deliveries/{order_id}")
+def delivery(order_id: str):
+    return internal_delivery(order_id)
+
+
+def _update_delivery(order_id: str, command):
+    if ROLE != "delivery":
+        raise HTTPException(status_code=404)
+    _get("delivery", order_id)
+    try:
+        state, _ = AggregateApplicationService(_store(), "delivery", "Delivery").execute(
+            command(order_id), message_id=None)
+        return state
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/deliveries/{order_id}/start")
+def start_delivery(order_id: str):
+    return _update_delivery(order_id, StartDelivery)
+
+
+@app.post("/deliveries/{order_id}/complete")
+def complete_delivery(order_id: str):
+    return _update_delivery(order_id, CompleteDelivery)
 
 
 @app.get("/events/{order_id}")

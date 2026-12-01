@@ -1,0 +1,27 @@
+# Compose v2.20.3+: reuse the chapter 5 stack without copying its sources.
+include:
+  - ../../event-driven-architecture/event-sourced-cqrs-query-service/docker-compose.yml
+
+x-gateway: &gateway
+  build: .
+  depends_on:
+    order: {condition: service_healthy}
+    accounting: {condition: service_healthy}
+    kitchen: {condition: service_healthy}
+    delivery: {condition: service_healthy}
+    orchestrator: {condition: service_healthy}
+    history: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+services:
+  strawberry-gateway:
+    <<: *gateway
+    command: ["uvicorn", "strawberry_gateway:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:9206:8000"]
+  ariadne-gateway:
+    <<: *gateway
+    command: ["uvicorn", "ariadne_gateway:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["127.0.0.1:9306:8000"]

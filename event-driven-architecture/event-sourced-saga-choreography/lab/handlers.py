@@ -16,7 +16,8 @@ def create_order(store: EventStore, payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("The order needs positive-quantity, positive-price items")
     total = round(sum(float(x["price"]) * int(x["quantity"]) for x in items), 2)
     command = CreateOrder(oid, payload["consumer_id"], payload["restaurant_id"],
-                          items, total, bool(payload.get("reject_kitchen", False)))
+                          items, total, bool(payload.get("reject_kitchen", False)),
+                          bool(payload.get("reject_account", False)), bool(payload.get("reject_payment", False)))
     state, _ = AggregateApplicationService(store, "order", "Order").execute(command)
     # storage.py creates integration.order.created from OrderCreated automatically,
     # and commits it to the same local Outbox transaction as the event.

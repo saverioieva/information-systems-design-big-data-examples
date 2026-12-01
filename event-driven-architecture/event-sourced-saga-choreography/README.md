@@ -1,179 +1,202 @@
-# Event-Sourced Saga Choreography — Order, Accounting and Kitchen
+# Event-Sourced Saga Choreography — Order, Accounting, Kitchen and Delivery
 
-**Chapter 5, slide 25: “Implementing Sagas with Event Sourcing: Choreography.”** This is a **standalone runnable lab**. Three independently deployed services coordinate an Order workflow by **reacting to business integration events**. There is **no central Saga Orchestrator**, no Saga command channel, no shared database and no global Saga event stream.
-
-The example deliberately uses a **small, explicit Python Event Store implemented with `psycopg` and PostgreSQL**, *not* the third-party Python `eventsourcing` package. Lab [`event-sourced-orders`](../event-sourced-orders/) uses the `eventsourcing` library (`Aggregate`, `@event`, repository and snapshots) to teach event-sourced persistence. This lab uses `process(command)` and `apply(event)` directly so you can trace the individual Event-Sourced Aggregate decisions, along with Inbox and Outbox. See [`event-sourced-saga-orchestration`](../event-sourced-saga-orchestration/) for the **same business scenario controlled by an Event-Sourced Saga Orchestrator**.
-
-## What you will learn
-
-- An **integration event** reports an accepted business fact. It is **not** a command to append that event to another service's Event Store.
-- An **event handler reacts to an integration event** by issuing a **local, typed domain command**. The local Aggregate validates the command and generates *its own* domain events.
-- Each service stores its domain events, the inbound **Inbox message ID** (where applicable), and outbound **Outbox integration events** in **one PostgreSQL transaction**. The broker publisher runs *after commit*.
-- The happy path, compensation path and duplicate-delivery behavior are visible without a central workflow controller.
+This independent example uses **the same business workflow and pivot** as [Event-Sourced Saga Orchestration](../event-sourced-saga-orchestration/), but no central coordinator. Each participant reacts to an Integration Event, translates it into a local typed command, appends its own domain events and publishes new Integration Events via its Transactional Outbox. This lab has no Kafka or CQRS query service.
 
 ## Architecture and message ownership
 
 ```mermaid
-flowchart TD
-    Client[Client POST /orders] --> O[Order Service]
-    O --- OP[(Order PostgreSQL Event Store)]
-    O -->|OrderCreated via local Outbox| R{{RabbitMQ topic exchange}}
-    R -->|integration.order.created| A[Accounting Event Handler]
-    A --> AC[AuthorizeAccount local command]
-    AC --> AA[Account Aggregate]
-    AA --- AP[(Accounting PostgreSQL Event Store)]
-    AA -->|AccountAuthorized via local Outbox| R
-    R -->|integration.accounting.authorized| K[Kitchen Event Handler]
-    K --> KC[PrepareTicket local command]
-    KC --> KA[Kitchen Aggregate]
-    KA --- KP[(Kitchen PostgreSQL Event Store)]
-    KA -->|TicketAccepted or TicketRejected| R
-    R -->|integration.kitchen.accepted| OA[Order Handler: ApproveOrder]
-    OA --> O
-    R -->|integration.kitchen.rejected| AV[Accounting Handler: VoidAuthorization]
-    AV --> AA
-    AA -->|AuthorizationVoided| R
-    R -->|integration.accounting.voided| OC[Order Handler: CancelOrder]
-    OC --> O
+flowchart LR
+    Client --> O[Order Service]
+    O --> OP[(Order Event Store)]
+    O <--> R{{RabbitMQ Integration Events}}
+    R <--> A[Accounting Service]
+    A --> AP[(Accounting Event Store)]
+    R <--> K[Kitchen Service]
+    K --> KP[(Kitchen Event Store)]
+    R <--> D[Delivery Service]
+    D --> DP[(Delivery Event Store)]
 ```
 
-**Three independent PostgreSQL databases**: `order-db`, `accounting-db` and `kitchen-db`, each named database `events` with separate Docker volumes. Each service has its own `events`, `aggregate_heads`, `inbox`, `outbox` tables. RabbitMQ (`es.choreography.events` topic exchange) transports **integration notifications** only; it does not store authoritative Aggregate history. Each destination has a durable queue (`es.choreography.order`, `.accounting`, `.kitchen`). No service reads another service's database.
+Four independent PostgreSQL instances with `events`, `aggregate_heads`, `inbox`, and `outbox` tables. RabbitMQ exchange `es.choreography.events` carries integration notifications; durable queues are `es.choreography.order`, `.accounting`, `.kitchen`, `.delivery`. No Saga Orchestrator, global Saga event stream, Saga commands/replies or shared database exists. The business workflow is distributed across subscriptions in `lab/choreography_handlers.py`.
 
-### Which event triggers which local command?
+## Create Order workflow and transaction types
 
-| Published integration event | Subscriber and handler | Local command | New authoritative domain event |
-|---|---|---|---|
-| `integration.order.created` | `AccountingEventHandler` | `AuthorizeAccount` | `AccountAuthorized` |
-| `integration.accounting.authorized` | `KitchenEventHandler` | `PrepareTicket` | `TicketAccepted` **or** `TicketRejected` |
-| `integration.kitchen.accepted` | `OrderEventHandler` | `ApproveOrder` | `OrderApproved` |
-| `integration.kitchen.rejected` | `AccountingEventHandler` | `VoidAuthorization` | `AuthorizationVoided` (compensation) |
-| `integration.accounting.voided` | `OrderEventHandler` | `CancelOrder` | `OrderCancelled` (finishes compensation) |
+All three Event-Sourced Saga labs use the same business workflow. **Successful payment authorization is the pivot**, not order approval. Before it, a business rejection can trigger backward recovery; after it, the remaining operations must finish through forward recovery. The demo uses `CancelOrder` for the FTGO-style Reject Order compensation.
 
-**Terminal domain events** `OrderApproved` and `OrderCancelled` remain in the Order Event Store but are **not published to RabbitMQ in this minimal lab**: no participant needs to react to them, and publishing unroutable messages would leave Outbox rows retrying. This selective integration-event mapping prevents feedback loops and keeps all published routing keys associated with a destination queue. In this simplified lab, the `reject_kitchen` input flag is passed through the Order/Accounting event payload to let Kitchen deterministically accept or reject a ticket; it represents a controllable demo decision rather than a production payment/restaurant integration.
+| Step | Service | Transaction type | Local domain event (success) | Compensation / failure outcome |
+|---|---|---|---|---|
+| Create order | Order | Compensatable | `OrderCreated` | `CancelOrder` → `OrderCancelled` |
+| Validate account | Accounting | Validation before pivot | `AccountValidated` | Invalid account → cancel order |
+| Create ticket | Kitchen | Compensatable | `TicketCreated` | `RejectTicket` → `TicketRejected` if payment is declined |
+| **Authorize payment** | **Accounting** | **Pivot** | `AccountAuthorized` | If declined, reject ticket, then cancel order |
+| Approve ticket | Kitchen | Retriable | `TicketApproved` | Retry technical failure |
+| Approve order | Order | Retriable | `OrderApproved` | Retry technical failure |
+| Create delivery | Delivery | Retriable | `DeliveryCreated` | Retry technical failure |
+
+Account validation is intentionally modeled inside Accounting rather than introducing a separate Consumer Service. It records a per-order validation decision; it does not change a real customer account or reserve money. Authorization is also simulated. `reject_account`, `reject_kitchen`, and `reject_payment` are deterministic teaching flags, not production inputs. Creating a ticket reserves the ticket in `CREATED`; approving it is a separate operation. Rejection at ticket creation records `TicketCreationFailed`, rather than creating a usable ticket. A declined authorization records `AccountAuthorizationFailed`; there is no successful authorization to void.
+
+After successful authorization no ordinary business rejection is modeled in the remaining steps. A temporarily unavailable service is recovered through durable messages and retry/redelivery, not by rolling back the authorized payment. This is a simplified implementation of the retriable-transaction assumption: permanent technical failures still require operational intervention. It does not implement a production retry scheduler, bounded exponential backoff or a dead-letter workflow.
+
+### Delivery lifecycle is local after creation
+
+Only `CreateDelivery` is part of the create-order workflow. The following commands are **independent local transactions**, not Saga steps:
+
+| Command | Domain event | Resulting state |
+|---|---|---|
+| `CreateDelivery` | `DeliveryCreated` | `CREATED` |
+| `StartDelivery` | `DeliveryStarted` | `STARTED` |
+| `CompleteDelivery` | `DeliveryCompleted` | `COMPLETED` |
+
+The delivery ID is the order UUID in this lab. An existing delivery is not created again; repeating an already satisfied transition does not append another event. Completing before starting returns HTTP 409. An unsuccessful create-order workflow never creates a delivery.
+
+## Which event triggers which local command?
+
+| Received Integration Event | Subscriber | Local command |
+|---|---|---|
+| `integration.order.created` | Accounting | `ValidateAccount` |
+| `integration.accounting.validated` | Kitchen | `CreateTicket` |
+| `integration.accounting.invalid` | Order | `CancelOrder` |
+| `integration.kitchen.created` | Accounting | `AuthorizeAccount` |
+| `integration.kitchen.creation_failed` | Order | `CancelOrder` |
+| `integration.accounting.declined` | Kitchen | `RejectTicket` |
+| `integration.kitchen.rejected` | Order | `CancelOrder` |
+| `integration.accounting.authorized` | Kitchen | `ApproveTicket` |
+| `integration.kitchen.approved` | Order | `ApproveOrder` |
+| `integration.order.approved` | Delivery | `CreateDelivery` |
+
+The handler subscribes to an external business fact, but the receiving Aggregate makes its own decision. `OrderApproved` triggers Delivery creation because there is no orchestrator to send a `CreateDelivery` message. The workflow is considered fulfilled when a delivery exists, not merely when the order is approved. There is no centrally persisted `COMPLETED` Saga status. The event mapping also publishes terminal facts (`OrderCancelled`, delivery lifecycle events); they have no required subscribers in this standalone lab. Workflow routing keys use mandatory delivery and durable queues, so a missing required subscriber does not silently lose a message.
 
 ## Get started
 
-Requirements: Docker Compose v2 and `make`. **Run all commands from this directory**. The stack is independent of Kafka, Debezium, the orchestrated Saga and CQRS; it does not require those other labs to be running.
+Requirements: Docker Engine with Compose v2 and `make`. Run the following in this directory. `make up` starts all four participants, all databases, RabbitMQ and Adminer; all GUI tools are included by default.
+
+### Updating from the previous workflow
+
+The new workflow changes the event vocabulary, durable RabbitMQ routing and persisted Saga state. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-aligned`, `saga-choreography-aligned`, or `cqrs-aligned`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
 
 ```bash
 make up
 make demo-happy
-make inspect-order
-make inspect-accounting
-make inspect-kitchen
 make demo-compensation
+make demo-reject-account
+make demo-reject-kitchen
 make demo-duplicate
+make demo-recovery
+make demo-delivery-retry
+make demo-delivery
 make test
 make down
 ```
 
-| Command | What it does | Expected result |
-|---|---|---|
-| `make up` | Builds and starts Order, Accounting, Kitchen, PostgreSQL instances, RabbitMQ and Adminer; waits for health checks. | Three services respond, with RabbitMQ queues declared and Adminer available at **http://localhost:8185**. |
-| `make demo-happy` | Creates an order, waits for event-driven transitions, prints the events in **all three** databases. | Order **APPROVED**, Accounting **AUTHORIZED**, Kitchen **ACCEPTED**. |
-| `make demo-compensation` | Creates a **new** order with `reject_kitchen=true`; Kitchen rejects it. | `TicketRejected` → `AuthorizationVoided` → `OrderCancelled`; final states **CANCELLED / VOIDED / REJECTED**. |
-| `make demo-duplicate` | Runs a happy case, re-publishes the exact same `OrderCreated` integration notification (same `message_id`), then re-reads Accounting's events. | Accounting's event count does **not** increase; the Inbox already contains that ID. |
-| `make demo-recovery` | Stops Kitchen, creates a new Order, then restarts Kitchen and waits for completion. | The durable RabbitMQ queue retains the event; the flow finishes **APPROVED** after restart. |
-| `make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` | Run SQL against **each service's own** PostgreSQL `events` table. | See different event types and independent Aggregate versions. |
-| `make test` | Runs tests for both outcomes, duplicates, replay and handler boundaries (inside a container). | Green test report; no external broker needed for test logic. |
-| `make reset` | Removes the stack and **all** its PostgreSQL/RabbitMQ volumes. | **Destroys the lab data.** |
+| Interface | URL |
+|---|---|
+| Order Swagger | <http://localhost:8231/docs> |
+| Accounting Swagger | <http://localhost:8232/docs> |
+| Kitchen Swagger | <http://localhost:8233/docs> |
+| Delivery Swagger | <http://localhost:8234/docs> |
+| Adminer | <http://localhost:8185> |
+| RabbitMQ Management | <http://localhost:15685> (`lab` / `lab`) |
 
-Swagger API: **Order http://localhost:8231/docs**, **Accounting http://localhost:8232/docs**, **Kitchen http://localhost:8233/docs**. RabbitMQ Management: **http://localhost:15685** (`lab` / `lab`). The ports are different from the orchestration and CQRS stacks, but running only one stack at a time is still simpler for your computer's resources.
+## Guided happy path
 
-## Guided walkthrough: what actually happens when you run a demo?
+Run `make demo-happy`, or create an order in Order Swagger using `POST /orders` → **Try it out** → the payload below → **Execute**. Copy the new UUID from the initial `PENDING` response.
 
-### 1. Happy path: `make demo-happy`
-
-The script in [`scripts/demo.py`](scripts/demo.py) sends `POST /orders` to the Order Service, prints a new `ORDER_ID`, waits until the Order reaches `APPROVED`, and then retrieves the events from `/events/{order_id}` **on each individual service**. It does not directly invoke Accounting or Kitchen.
-
-1. **Order writes** `OrderCreated` in its own Event Store. Its Outbox contains `integration.order.created`, with the **same transaction**.
-2. The Order Outbox relay publishes the integration event to RabbitMQ. `AccountingEventHandler` consumes it and calls the local `AuthorizeAccount` command; `process()` emits `AccountAuthorized`.
-3. Accounting commits `AccountAuthorized`, the received `message_id` to `inbox`, and `integration.accounting.authorized` to `outbox` atomically.
-4. `KitchenEventHandler` consumes the event, invokes `PrepareTicket`, and Kitchen emits `TicketAccepted`.
-5. `OrderEventHandler` consumes `integration.kitchen.accepted`, invokes `ApproveOrder` on the Order Aggregate and persists `OrderApproved`.
-
-Expected printed event sequence **per PostgreSQL database** (these are not global sequence numbers):
-
-```text
-order       status=APPROVED    events=['OrderCreated', 'OrderApproved']
-accounting  status=AUTHORIZED  events=['AccountAuthorized']
-kitchen     status=ACCEPTED    events=['TicketAccepted']
-PASS: decentralized choreography reached APPROVED
+```json
+{
+  "consumer_id": "consumer-101",
+  "restaurant_id": "restaurant-4",
+  "items": [
+    {"menu_item_id": "pizza", "name": "Pizza", "price": 14.0, "quantity": 1},
+    {"menu_item_id": "water", "name": "Water", "price": 2.0, "quantity": 2}
+  ],
+  "reject_account": false,
+  "reject_kitchen": false,
+  "reject_payment": false
+}
 ```
 
-The exact UUID and version numbers depend on this run; existing orders from previous demos remain in the database until `make reset`.
+Use `GET /orders/{order_id}` in Order Swagger, `GET /internal/authorizations/{order_id}` in Accounting, `GET /internal/tickets/{order_id}` in Kitchen, and `GET /deliveries/{order_id}` in Delivery. Refresh as needed (a 404 is possible before an Aggregate is created). Each service also has `GET /events/{order_id}`. Expected result after catch-up:
 
-### 2. Compensation: `make demo-compensation`
+| Service | Final state | Domain events | Version |
+|---|---|---|---:|
+| Order | `APPROVED` | `OrderCreated`, `OrderApproved` | 2 |
+| Accounting | `AUTHORIZED` | `AccountValidated`, `AccountAuthorized` | 2 |
+| Kitchen | `APPROVED` | `TicketCreated`, `TicketApproved` | 2 |
+| Delivery | `CREATED` | `DeliveryCreated` | 1 |
 
-Kitchen receives `PrepareTicket(reject=True)` and writes `TicketRejected` instead of `TicketAccepted`. **No orchestrator issues compensating commands.** The Accounting handler subscribes to the rejection and locally issues `VoidAuthorization`, generating `AuthorizationVoided`; Order receives that event and locally issues `CancelOrder`, generating `OrderCancelled`.
-
-```text
-OrderCreated → AccountAuthorized → TicketRejected
-                                → AuthorizationVoided → OrderCancelled
+```mermaid
+sequenceDiagram
+    participant O as Order
+    participant A as Accounting
+    participant K as Kitchen
+    participant D as Delivery
+    O->>A: OrderCreated (integration event)
+    A->>K: AccountValidated
+    K->>A: TicketCreated
+    A->>K: AccountAuthorized (pivot)
+    K->>O: TicketApproved
+    O->>D: OrderApproved
+    Note over D: DeliveryCreated
 ```
 
-The Order ends `CANCELLED`, Accounting `VOIDED`, Kitchen `REJECTED`. None of these is a database rollback: each compensation is a **new business event**. A new Order ID is generated, so earlier successful Orders are unaffected.
+Arrows indicate delivery of Integration Events through RabbitMQ, not direct HTTP calls or shared database writes. Compare the resulting domain streams with the Orchestration lab: they match, but there are no `SagaCommandRequested` or `SagaReplyReceived` events here.
 
-### 3. Duplicate message: `make demo-duplicate`
+## Compensating business failures
 
-After a happy path, the script reads the original `OrderCreated` event's `event_id` and republishes the **same integration message ID**. The receiver (`accounting-db`) has already recorded that ID in its `inbox`, so its event history stays unchanged. The Inbox deduplication and the Aggregate event append are protected in one local transaction, not by an in-memory Python set.
+Run each demo or set the corresponding flag in the Swagger payload. Every run creates a new order.
 
-**A different `message_id` containing the same business fact is not necessarily the same delivery:** the handler may run again, but `process(AuthorizeAccount)` sees an already authorized Account and generates no second `AccountAuthorized` event. The message ID is still registered in the Inbox. This distinction is tested in `tests/test_choreography.py`.
+| Demo / input | Accounting | Kitchen | Order | Delivery |
+|---|---|---|---|---|
+| `make demo-reject-account` / `reject_account: true` | `INVALID` | Not created | `CANCELLED` | Not created |
+| `make demo-reject-kitchen` / `reject_kitchen: true` | `VALIDATED` | `REJECTED` | `CANCELLED` | Not created |
+| `make demo-compensation` / `reject_payment: true` | `DECLINED` | `REJECTED` | `CANCELLED` | Not created |
 
-### 4. Recovery: `make demo-recovery`
+The last scenario exercises compensation of **two earlier local transactions**: the pending ticket and the pending order. No `AccountAuthorized` event is persisted on a declined payment.
 
-The Make target stops Kitchen, creates an Order and lets Accounting produce `integration.accounting.authorized` while Kitchen is offline; the durable Kitchen queue was declared at startup and retains the event. The target restarts Kitchen, and the event handler resumes the workflow. **There is no Saga state machine to recover**: the component that resumes is the local event consumer. This is the benefit and challenge of choreography: progress is implicit in participant state and broker deliveries.
+When authorization is declined, `integration.accounting.declined` triggers the compensating `RejectTicket` command locally in Kitchen. The resulting `integration.kitchen.rejected` triggers `CancelOrder` locally in Order. No participant voids an already successful payment, and no Delivery is created.
+
+## Duplicate and recovery experiments
+
+- `make demo-duplicate`: after a successful workflow, republish the exact same `integration.order.created` envelope with the same `message_id`; verify Accounting's stream is unchanged. The Inbox row is written atomically with the local events.
+- `make demo-recovery`: stop Kitchen before validation is delivered, create an order, restart Kitchen and observe the workflow finish. RabbitMQ retains the messages while the subscriber is offline.
+- `make demo-delivery-retry`: stop Delivery, create an order, observe successful authorization and ticket/order approval while Delivery is unavailable, then restart Delivery. Its durable queue retains `integration.order.approved`; exactly one Delivery aggregate is created after recovery. No pre-pivot compensation is triggered. There is no orchestrator status to inspect.
+
+The third experiment demonstrates forward recovery after the pivot. To repeat manually, use `docker compose stop delivery`, create an order via Swagger, inspect `es.choreography.delivery` in RabbitMQ Management and the authoritative states, then `docker compose start delivery`. Exceptions before commit are requeued; duplicate deliveries after commit are ignored by Inbox. Production deployments require additional retry/dead-letter policies for permanent failures.
+
+## Advance delivery independently
+
+Run `make demo-delivery` or use the UUID of an existing successful order in Delivery Swagger. Call `POST /deliveries/{order_id}/start`, then `POST /deliveries/{order_id}/complete`, optionally repeating each. `GET /events/{order_id}` shows exactly `DeliveryCreated`, `DeliveryStarted`, `DeliveryCompleted`; the other services' event streams are unchanged. The final state is `COMPLETED`, version 3.
 
 ## Explore PostgreSQL with Adminer
 
-Adminer starts automatically with `make up`. Open **http://localhost:8185**. Use **System = PostgreSQL**, **Username = demo**, **Password = demo**, **Database = events**, and select one **Server** at a time:
-
-| Server | Which service owns it? | What to observe after demos |
-|---|---|---|
-| `order-db` | Order | `OrderCreated`, then `OrderApproved` or `OrderCancelled` |
-| `accounting-db` | Accounting | `AccountAuthorized`; on rejected orders, `AuthorizationVoided` |
-| `kitchen-db` | Kitchen | `TicketAccepted` or `TicketRejected` |
-
-In Adminer, use **SQL command** (or the equivalent query view):
+Open <http://localhost:8185>. Select PostgreSQL, server `order-db`, `accounting-db`, `kitchen-db` or `delivery-db`, database `events`, user/password `demo` / `demo`. Do not enter `localhost`: Adminer reaches the databases by Compose service name. Select **SQL command** and query the same UUID in each service:
 
 ```sql
--- Choose one Order ID from the demo to isolate its stream.
 SELECT aggregate_id, version, event_type, payload, occurred_at
-FROM events ORDER BY occurred_at, version LIMIT 40;
+FROM events
+WHERE aggregate_id = '<ORDER_ID>'
+ORDER BY version;
 
--- Analogous to the ENTITIES metadata table in the snapshots slide.
 SELECT aggregate_id, aggregate_type, version FROM aggregate_heads;
-
--- Idempotency: one row per processed integration message.
 SELECT message_id, processed_at FROM inbox ORDER BY processed_at DESC LIMIT 20;
-
--- Durable publication: NULL means not yet confirmed sent to RabbitMQ.
-SELECT outbox_id, routing_key, message_id, published_at
-FROM outbox ORDER BY outbox_id DESC LIMIT 30;
+SELECT routing_key, payload, published_at FROM outbox
+ORDER BY outbox_id DESC LIMIT 30;
 ```
 
-**Do not enter `localhost` as the Adminer Server:** Adminer itself runs inside Docker. The `events` database name is identical in three containers, but their data and ownership are independent. Adminer cannot display one shared global Saga stream because there is none.
+`make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` and `make inspect-delivery` are terminal equivalents. In each database `events` is authoritative, `aggregate_heads` tracks the latest stream version, `inbox` deduplicates messages and `outbox` durably records outgoing integration notifications. RabbitMQ Management displays exchange bindings and queue depth; do not destructively consume the queues during a live demo.
 
-## Follow the source code, in execution order
+## Follow the source code
 
-| Responsibility | Source | Key function / class |
-|---|---|---|
-| HTTP Order creation | [`lab/api.py`](lab/api.py), [`lab/handlers.py`](lab/handlers.py) | `post_order()` → `create_order()` |
-| Local domain commands and event creation | [`lab/domain.py`](lab/domain.py) | `CreateOrder`, `AuthorizeAccount`, `PrepareTicket`; `process(command, state)` |
-| State reconstruction from historical events | [`lab/domain.py`](lab/domain.py) | `apply()` and `evolve()` |
-| Local coordination | [`lab/application.py`](lab/application.py) | `AggregateApplicationService.execute()` |
-| Event-specific subscriptions and local command mapping | [`lab/choreography_handlers.py`](lab/choreography_handlers.py) | `AccountingEventHandler`, `KitchenEventHandler`, `OrderEventHandler` |
-| Atomic Event Store, stream head, Inbox, Outbox | [`lab/storage.py`](lab/storage.py) | `EventStore.execute()` |
-| Broker bindings, ACK/NACK, publisher confirmations | [`lab/messaging.py`](lab/messaging.py) | `BINDINGS`, `MessageWorker` |
-| Runnable scenarios and printed expectations | [`scripts/demo.py`](scripts/demo.py) | `--scenario happy/compensation/duplicate/...` |
+| File | Responsibility |
+|---|---|
+| [`lab/domain.py`](lab/domain.py) | Local typed commands, pure `process` and `apply`/replay |
+| [`lab/choreography_handlers.py`](lab/choreography_handlers.py) | Event subscriptions and local command mapping |
+| [`lab/application.py`](lab/application.py) | Executes local Aggregate decisions through the Event Store |
+| [`lab/storage.py`](lab/storage.py) | Stream lock, Inbox, domain events and Integration Outbox in one transaction |
+| [`lab/messaging.py`](lab/messaging.py) | RabbitMQ durable queues, confirmations, redelivery |
+| [`lab/api.py`](lab/api.py) | Local service APIs |
+| [`scripts/demo.py`](scripts/demo.py) | Happy path, rejection, duplicate, recovery and delivery scenarios |
 
-The Event Store has a `UNIQUE(aggregate_id,version)` constraint and an `aggregate_heads` row locked with `SELECT ... FOR UPDATE`. That local serialization protects concurrent writes; it is **not** the same as Inbox-based message deduplication. The Outbox relay uses publisher confirms and only then marks a message published, which means crashes may cause **at-least-once** delivery; every subscriber therefore needs an Inbox.
+## Scope
 
-## Connection to the lecture slides and other labs
-
-- **Slide 25 (Choreography):** domain events are recorded in each local Event Store; subscribers receive **integration notifications** and decide local commands. Event handlers distribute the workflow across Accounting, Kitchen and Order.
-- **Slides 27–28 (Event-Sourced participant, Orchestration):** the *participant's* event processing, Inbox, Outbox and replay are similar, but the inbound message is a **Saga command**, not a business event. Those slides also describe Richardson's alternative `SagaReplyRequestedEvent` pseudo-event for reliable replies. This choreography lab sends **no Saga replies** and needs no such pseudo-event.
-- **Slides 29–30 (Event-Sourced orchestrator):** **not implemented here** by design. See [`event-sourced-saga-orchestration`](../event-sourced-saga-orchestration/) for the Saga stream, workflow decisions and reply deduplication.
-- **CQRS extension:** [`event-sourced-cqrs-query-service`](../event-sourced-cqrs-query-service/) extends the **orchestration** lab (not this choreography lab), and uses Kafka + MongoDB for a separately projected Order History read model.
-
-**Limitations:** This is a small deterministic teaching workflow. It does not model independent payments, real restaurants, temporal saga timeouts, concurrent cancellation requests, advanced dead-letter handling or externally distributed transactions. `reject_kitchen` is a demo switch. Event retention is provided by PostgreSQL; RabbitMQ queues are delivery infrastructure, not permanent event history. To avoid cycles, subscriptions are explicit rather than listening to `integration.#` indiscriminately.
+This is a teaching model of Event Sourcing and decentralized Saga coordination, not a payment or delivery platform. The per-order validation and authorization decisions are simulated. No Kafka or MongoDB is needed. `make test` exercises the real decision and handler code with test stores; run the Docker scenarios to validate integration. `make down` preserves data, while `make reset` deletes the project's volumes.

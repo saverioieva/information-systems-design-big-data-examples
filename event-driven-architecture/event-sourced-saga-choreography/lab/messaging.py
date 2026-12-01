@@ -35,7 +35,7 @@ class MessageWorker:
 
     def start(self):
         # Declare the durable queue and bindings before HTTP readiness. This
-        # avoids losing early integration events before the Query worker starts.
+        # avoids losing workflow events before the participant worker starts.
         for attempt in range(30):
             connection = None
             try:
@@ -103,15 +103,15 @@ class MessageWorker:
                 channel.confirm_delivery()
 
                 def publish(routing_key, envelope):
-                    # A missing destination binding fails publication; the
-                    # durable Outbox row remains pending and will be retried.
+                    # Workflow events require a durable subscriber. Terminal
+                    # facts have no mandatory subscriber in this standalone lab.
                     channel.basic_publish(
                         exchange=EXCHANGE, routing_key=routing_key,
                         body=json.dumps(envelope).encode("utf-8"),
                         properties=pika.BasicProperties(delivery_mode=2,
                                                         content_type="application/json",
                                                         message_id=envelope["message_id"]),
-                        mandatory=True,
+                        mandatory=routing_key in {key for keys in BINDINGS.values() for key in keys},
                     )
 
                 while not self.stop_event.is_set():

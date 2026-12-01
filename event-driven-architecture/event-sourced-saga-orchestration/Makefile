@@ -1,6 +1,6 @@
-.PHONY: up down reset logs test demo-happy demo-compensation demo-recovery demo-reply-pseudo-event inspect inspect-order inspect-accounting inspect-kitchen inspect-saga
+.PHONY: demo-reject-account demo-reject-kitchen demo-delivery-retry demo-delivery inspect-delivery up down reset logs test demo-happy demo-compensation demo-recovery demo-reply-pseudo-event inspect inspect-order inspect-accounting inspect-kitchen inspect-saga
 up:
-	docker compose up -d --build --wait order accounting kitchen orchestrator adminer
+	docker compose up -d --build --wait order accounting kitchen orchestrator delivery adminer
 
 down:
 	docker compose down
@@ -9,7 +9,7 @@ reset:
 	docker compose down -v
 
 logs:
-	docker compose logs -f order accounting kitchen orchestrator
+	docker compose logs -f order accounting kitchen delivery orchestrator
 
 test:
 	docker compose run --rm --build --no-deps unit-tests
@@ -55,7 +55,7 @@ demo-reply-pseudo-event: up
 	 echo 'Accounting is now being restored to default Outbox mode.'
 
 inspect:
-	@for service in order accounting kitchen orchestrator; do docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; done
+	@for service in order accounting kitchen delivery orchestrator; do docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; done
 
 inspect-order:
 	docker compose exec -T order-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"
@@ -68,3 +68,24 @@ inspect-kitchen:
 
 inspect-saga:
 	docker compose exec -T saga-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 40"
+
+inspect-delivery:
+	docker compose exec -T delivery-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"
+
+# Explicit pre-pivot rejections and a post-pivot outage.
+demo-reject-account:
+	docker compose run --rm --no-deps --build demo --scenario reject-account
+
+demo-reject-kitchen:
+	docker compose run --rm --no-deps --build demo --scenario reject-kitchen
+
+demo-delivery-retry:
+	@set -e; trap 'docker compose start delivery >/dev/null' EXIT; \
+	 docker compose stop delivery; \
+	 docker compose run --rm --no-deps --build demo --scenario create-only; \
+	 docker compose run --rm --no-deps demo --scenario wait-delivery; \
+	 docker compose start delivery; \
+	 docker compose run --rm --no-deps demo --scenario show-delivery-retry
+
+demo-delivery:
+	docker compose run --rm --no-deps --build demo --scenario delivery

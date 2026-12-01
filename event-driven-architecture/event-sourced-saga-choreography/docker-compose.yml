@@ -1,4 +1,4 @@
-# Three distinct participant PostgreSQL Event Stores; no Saga Orchestrator.
+# Four independent participant PostgreSQL Event Stores; no Saga Orchestrator.
 # The same application image is configured with a different SERVICE_ROLE.
 x-pg-common: &pg-common
   image: postgres:16
@@ -52,6 +52,21 @@ services:
     <<: *pg-common
     volumes: [kitchen_events:/var/lib/postgresql/data]
 
+  delivery-db:
+    <<: *pg-common
+    volumes: [delivery_events:/var/lib/postgresql/data]
+
+  delivery:
+    <<: *api-common
+    environment:
+      <<: *api-env
+      SERVICE_ROLE: delivery
+      DATABASE_URL: postgresql://demo:demo@delivery-db:5432/events
+    depends_on:
+      rabbit: {condition: service_healthy}
+      delivery-db: {condition: service_healthy}
+    ports: ["127.0.0.1:8234:8000"]
+
   order:
     <<: *api-common
     environment:
@@ -61,6 +76,7 @@ services:
     depends_on:
       rabbit: {condition: service_healthy}
       order-db: {condition: service_healthy}
+      delivery: {condition: service_healthy}
     ports: ["8231:8000"]
   accounting:
     <<: *api-common
@@ -82,11 +98,12 @@ services:
       rabbit: {condition: service_healthy}
       kitchen-db: {condition: service_healthy}
     ports: ["8233:8000"]
-  # Optional SQL browser for the three independent PostgreSQL Event Stores.
+  # SQL browser for four independent PostgreSQL Event Stores.
   # Database inspection UI, included in normal startup.
   adminer:
     image: adminer:4
     depends_on:
+      delivery-db: {condition: service_healthy}
       order-db:
         condition: service_healthy
       accounting-db:
@@ -99,6 +116,7 @@ services:
     build: .
     profiles: ["tools"]
     environment:
+      DELIVERY_URL: http://delivery:8000
       ORDER_URL: http://order:8000
       ACCOUNTING_URL: http://accounting:8000
       KITCHEN_URL: http://kitchen:8000
@@ -118,4 +136,5 @@ volumes:
   order_events:
   accounting_events:
   kitchen_events:
+  delivery_events:
   demo_shared:

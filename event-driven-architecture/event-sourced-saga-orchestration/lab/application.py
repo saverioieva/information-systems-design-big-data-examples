@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any, Callable
 
-from lab.domain import Decision, DomainCommand, process
+from lab.domain import Decision, DomainCommand, apply, process
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -34,7 +34,12 @@ class AggregateApplicationService:
         def decide(state: dict[str, Any]) -> Decision:
             decision = process(command, state)
             if reply_for is not None:
-                reply = reply_for(state)
+                # Reuse the same apply() as replay to derive the actual outcome.
+                next_state = state
+                for event_type, payload in decision.events:
+                    next_state = apply(self.role, next_state, {"type": event_type, "data": payload,
+                                                              "version": next_state["version"] + 1})
+                reply = reply_for(next_state)
                 if self.reply_mode == "outbox":
                     # Default: reply intent is atomically saved in Outbox.
                     decision.messages.append(reply)

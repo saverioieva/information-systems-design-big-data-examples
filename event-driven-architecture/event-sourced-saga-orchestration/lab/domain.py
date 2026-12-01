@@ -1,4 +1,4 @@
-"""Explicit event replay and pure decision logic for four separate aggregates.
+"""Explicit event replay and pure decision logic for independent aggregates.
 
 This intentionally small implementation makes the process(command) / apply(event)
 mechanics visible after the preceding lab's framework-backed example.
@@ -41,33 +41,51 @@ def apply(role: str, state: dict[str, Any], record: dict[str, Any]) -> dict[str,
     state["exists"] = True
     state["version"] = int(record["version"])
     if kind == "SagaReplyRequestedEvent":
-        # Technical pseudo-event: advances the event stream's sequence, but
-        # never changes business state or re-sends the reply during replay.
-        return state
+        return state  # technical reply intent, not a business transition
     if role == "order":
         if kind == "OrderCreated":
             state.update(order_id=data["order_id"], consumer_id=data["consumer_id"],
-                         restaurant_id=data["restaurant_id"], total=data["total"], status="PENDING")
+                         restaurant_id=data["restaurant_id"], total=data["total"],
+                         items=data.get("items", []), status="PENDING")
         elif kind == "OrderApproved":
             state["status"] = "APPROVED"
         elif kind == "OrderCancelled":
             state["status"] = "CANCELLED"
     elif role == "accounting":
-        if kind == "AccountAuthorized":
+        if kind in ("AccountValidated", "AccountValidationFailed"):
+            state.update(order_id=data["order_id"], status="VALIDATED" if kind == "AccountValidated" else "INVALID")
+        elif kind == "AccountAuthorizationFailed":
+            state["status"] = "DECLINED"
+        elif kind == "AccountAuthorized":
             state.update(order_id=data["order_id"], authorized_amount=data["amount"], status="AUTHORIZED")
         elif kind == "AuthorizationVoided":
             state["status"] = "VOIDED"
     elif role == "kitchen":
-        if kind in ("TicketAccepted", "TicketRejected"):
+        if kind in ("TicketCreated", "TicketCreationFailed"):
             state.update(order_id=data["order_id"], restaurant_id=data["restaurant_id"],
-                         status="ACCEPTED" if kind == "TicketAccepted" else "REJECTED")
+                         status="CREATED" if kind == "TicketCreated" else "REJECTED",
+                         creation_failed=(kind == "TicketCreationFailed"))
+        elif kind == "TicketApproved":
+            state["status"] = "APPROVED"
+        elif kind == "TicketRejected":
+            state.update(order_id=data["order_id"], status="REJECTED")
+    elif role == "delivery":
+        if kind == "DeliveryCreated":
+            state.update(order_id=data["order_id"], status="CREATED")
+        elif kind == "DeliveryStarted":
+            state["status"] = "STARTED"
+        elif kind == "DeliveryCompleted":
+            state["status"] = "COMPLETED"
     elif role == "orchestrator":
         if kind == "SagaOrchestratorCreated":
-            state.update(order_id=data["order_id"], status="RUNNING", step="CREATED")
+            state.update(order_id=data["order_id"], status="RUNNING", step="CREATED",
+                         pivot_passed=False, context=data.get("context", {}))
         elif kind == "SagaCommandRequested":
             state["step"] = data["step"]
         elif kind == "SagaReplyReceived":
             state["last_reply"] = data["reply_type"]
+            if data["reply_type"] == "reply.account.authorized":
+                state["pivot_passed"] = True
         elif kind == "SagaCompleted":
             state.update(status="COMPLETED", step="DONE")
         elif kind == "SagaCompensated":
@@ -93,24 +111,39 @@ class CreateOrder:
     items: list[dict[str, Any]]
     total: float
     reject: bool = False
+    reject_account: bool = False
+    reject_payment: bool = False
+
+
+@dataclass(frozen=True)
+class ValidateAccount:
+    order_id: str
+    context: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class AuthorizeAccount:
     order_id: str
     amount: float
+    reject: bool = False
 
 
 @dataclass(frozen=True)
-class VoidAuthorization:
-    order_id: str
-
-
-@dataclass(frozen=True)
-class PrepareTicket:
+class CreateTicket:
     order_id: str
     restaurant_id: str
     reject: bool = False
+    context: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ApproveTicket:
+    order_id: str
+
+
+@dataclass(frozen=True)
+class RejectTicket:
+    order_id: str
 
 
 @dataclass(frozen=True)
@@ -123,8 +156,24 @@ class CancelOrder:
     order_id: str
 
 
-DomainCommand = (CreateOrder | AuthorizeAccount | VoidAuthorization |
-                 PrepareTicket | ApproveOrder | CancelOrder)
+@dataclass(frozen=True)
+class CreateDelivery:
+    order_id: str
+
+
+@dataclass(frozen=True)
+class StartDelivery:
+    order_id: str
+
+
+@dataclass(frozen=True)
+class CompleteDelivery:
+    order_id: str
+
+
+DomainCommand = (CreateOrder | ValidateAccount | AuthorizeAccount |
+                 CreateTicket | ApproveTicket | RejectTicket | ApproveOrder | CancelOrder |
+                 CreateDelivery | StartDelivery | CompleteDelivery)
 
 
 def process(command: DomainCommand, state: dict[str, Any]) -> Decision:
@@ -146,24 +195,40 @@ def process(command: DomainCommand, state: dict[str, Any]) -> Decision:
             "order_id": oid, "consumer_id": command.consumer_id,
             "restaurant_id": command.restaurant_id, "items": command.items,
             "total": command.total, "reject": command.reject,
+            "reject_account": command.reject_account, "reject_payment": command.reject_payment,
         }))
+    elif isinstance(command, ValidateAccount):
+        if not state["exists"]:
+            data = {key: command.context[key] for key in (
+                "consumer_id", "restaurant_id", "total", "reject", "reject_account", "reject_payment"
+            ) if key in command.context}
+            data["order_id"] = oid
+            # Teaching stub: a deterministic validation outcome, not a real account lookup.
+            result.events.append(("AccountValidationFailed" if data.get("reject_account") else "AccountValidated", data))
     elif isinstance(command, AuthorizeAccount):
         if command.amount <= 0:
             raise ValueError("Authorization amount must be positive")
+        if state.get("status") == "VALIDATED":
+            result.events.append(("AccountAuthorizationFailed" if command.reject else "AccountAuthorized",
+                                  {"order_id": oid, "amount": command.amount}))
+        elif state.get("status") not in ("AUTHORIZED", "DECLINED"):
+            raise ValueError("Account must be validated before authorization")
+    elif isinstance(command, CreateTicket):
         if not state["exists"]:
-            result.events.append(("AccountAuthorized", {"order_id": oid, "amount": command.amount}))
-        elif state.get("status") != "AUTHORIZED":
-            raise ValueError("Cannot authorize a voided account")
-    elif isinstance(command, VoidAuthorization):
-        if state.get("status") == "AUTHORIZED":
-            result.events.append(("AuthorizationVoided", {"order_id": oid}))
-        elif state.get("status") != "VOIDED":
-            raise ValueError("Authorization to void was not found")
-    elif isinstance(command, PrepareTicket):
-        if not state["exists"]:
-            result.events.append(("TicketRejected" if command.reject else "TicketAccepted", {
+            result.events.append(("TicketCreationFailed" if command.reject else "TicketCreated", {
+                **{key: command.context[key] for key in ("total", "reject_payment") if key in command.context},
                 "order_id": oid, "restaurant_id": command.restaurant_id,
             }))
+    elif isinstance(command, ApproveTicket):
+        if state.get("status") == "CREATED":
+            result.events.append(("TicketApproved", {"order_id": oid}))
+        elif state.get("status") != "APPROVED":
+            raise ValueError("Ticket must be created before approval")
+    elif isinstance(command, RejectTicket):
+        if state.get("status") == "CREATED":
+            result.events.append(("TicketRejected", {"order_id": oid}))
+        elif state.get("status") != "REJECTED":
+            raise ValueError("Only a pending ticket may be rejected")
     elif isinstance(command, ApproveOrder):
         if state.get("status") == "PENDING":
             result.events.append(("OrderApproved", {"order_id": oid}))
@@ -174,6 +239,19 @@ def process(command: DomainCommand, state: dict[str, Any]) -> Decision:
             result.events.append(("OrderCancelled", {"order_id": oid}))
         elif state.get("status") != "CANCELLED":
             raise ValueError("Cannot cancel an approved order")
+    elif isinstance(command, CreateDelivery):
+        if not state["exists"]:
+            result.events.append(("DeliveryCreated", {"order_id": oid}))
+    elif isinstance(command, StartDelivery):
+        if state.get("status") == "CREATED":
+            result.events.append(("DeliveryStarted", {"order_id": oid}))
+        elif state.get("status") not in ("STARTED", "COMPLETED"):
+            raise ValueError("Delivery is not created")
+    elif isinstance(command, CompleteDelivery):
+        if state.get("status") == "STARTED":
+            result.events.append(("DeliveryCompleted", {"order_id": oid}))
+        elif state.get("status") != "COMPLETED":
+            raise ValueError("Delivery must be started first")
     else:
         raise TypeError(f"Unknown aggregate command: {type(command).__name__}")
     return result
@@ -185,8 +263,16 @@ INTEGRATION_EVENTS = {
     "OrderCancelled": "integration.order.cancelled",
     "AccountAuthorized": "integration.accounting.authorized",
     "AuthorizationVoided": "integration.accounting.voided",
-    "TicketAccepted": "integration.kitchen.accepted",
+    "AccountValidated": "integration.accounting.validated",
+    "AccountValidationFailed": "integration.accounting.invalid",
+    "AccountAuthorizationFailed": "integration.accounting.declined",
+    "TicketCreated": "integration.kitchen.created",
+    "TicketCreationFailed": "integration.kitchen.creation_failed",
+    "TicketApproved": "integration.kitchen.approved",
     "TicketRejected": "integration.kitchen.rejected",
+    "DeliveryCreated": "integration.delivery.created",
+    "DeliveryStarted": "integration.delivery.started",
+    "DeliveryCompleted": "integration.delivery.completed",
 }
 
 

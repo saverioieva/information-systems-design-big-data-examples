@@ -15,19 +15,18 @@ from lab.storage import EventStore
 log = logging.getLogger(__name__)
 EXCHANGE = "es.saga.bus"
 BINDINGS = {
+    "delivery": ["command.delivery.*"],
     "order": ["command.order.*"],
     "accounting": ["command.account.*"],
     "kitchen": ["command.kitchen.*"],
     "orchestrator": ["order.created", "reply.#"],
-    "query": ["integration.#"],
 }
 
 
 class MessageWorker:
-    def __init__(self, role: str, store: EventStore | None, query_store=None):
+    def __init__(self, role: str, store: EventStore):
         self.role = role
         self.store = store
-        self.query_store = query_store
         self.url = os.getenv("RABBITMQ_URL", "amqp://lab:lab@rabbit:5672/%2F")
         self.stop_event = threading.Event()
         self.threads: list[threading.Thread] = []
@@ -40,7 +39,7 @@ class MessageWorker:
 
     def start(self):
         # Declare the durable queue and bindings before HTTP readiness. This
-        # avoids losing early integration events before the Query worker starts.
+        # ensures commands and replies have a durable destination before use.
         for attempt in range(30):
             connection = None
             try:
@@ -86,10 +85,7 @@ class MessageWorker:
                         continue
                     try:
                         envelope = json.loads(body)
-                        if self.role == "query":
-                            self.query_store.project(envelope)
-                        else:
-                            handle_delivery(self.store, self.role, envelope)
+                        handle_delivery(self.store, self.role, envelope)
                         channel.basic_ack(delivery_tag=method.delivery_tag)
                     except Exception:
                         log.exception("Could not process %s message; will retry", self.role)

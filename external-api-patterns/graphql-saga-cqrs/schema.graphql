@@ -1,0 +1,40 @@
+# Schema-first contract. The code-first gateway generates the same shape.
+type OrderItem { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
+input OrderItemInput { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
+type ServiceState { status: String!, version: Int! }
+type SagaState { status: String!, version: Int!, step: String!, pivotPassed: Boolean! }
+type SourceVersion { source: String!, version: Int! }
+type Order {
+  orderId: ID!
+  consumerId: String!
+  restaurantId: String!
+  total: Float!
+  status: String!
+  version: Int!
+  items: [OrderItem!]!
+  payment: ServiceState
+  kitchen: ServiceState
+  delivery: ServiceState
+  saga: SagaState
+}
+type OrderView {
+  orderId: ID!
+  consumerId: String
+  restaurantId: String
+  total: Float
+  orderStatus: String!
+  paymentStatus: String!
+  kitchenStatus: String!
+  deliveryStatus: String!
+  updatedAt: String!
+  sourceVersions: [SourceVersion!]!
+}
+type Query {
+  order(orderId: ID!): Order
+  orderView(orderId: ID!): OrderView
+}
+type Mutation {
+  createOrder(consumerId: String!, restaurantId: String!, items: [OrderItemInput!]!, rejectKitchen: Boolean! = false, rejectAccount: Boolean! = false, rejectPayment: Boolean! = false): Order!
+  startDelivery(orderId: ID!): ServiceState!
+  completeDelivery(orderId: ID!): ServiceState!
+}

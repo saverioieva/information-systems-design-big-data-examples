@@ -1,129 +1,155 @@
-"""No broker required: exercise real adapters, local decisions, replay and integration messages."""
-from __future__ import annotations
-
+"""Exercise the real local decisions, handlers and replay without a broker/database."""
 from dataclasses import dataclass, field
-import pytest
 
-from lab.domain import (AuthorizeAccount, CreateOrder, Decision, evolve, integration_message,
-                        process, stable_id)
+import pytest
+from lab.domain import (CreateDelivery, StartDelivery, CompleteDelivery, ValidateAccount, AuthorizeAccount,
+                        ApproveOrder, ApproveTicket, CreateTicket, RejectTicket, CancelOrder,
+                        evolve, integration_message, stable_id, process)
 from lab.handlers import create_order, handle_delivery
-from lab.choreography_handlers import HANDLERS
 
 
 @dataclass
-class FakeEventStore:
+class MemoryStore:
     role: str
-    histories: dict[str, list[dict]] = field(default_factory=dict)
-    seen: set[str] = field(default_factory=set)
-    outbox: list[dict] = field(default_factory=list)
-    calls: list[tuple] = field(default_factory=list)
+    histories: dict = field(default_factory=dict)
+    seen: set = field(default_factory=set)
+    outbox: list = field(default_factory=list)
+    integration: list = field(default_factory=list)
 
     def execute(self, *, role, aggregate_type, aggregate_id, message_id, decide):
         assert role == self.role
-        history = self.histories.setdefault(aggregate_id, [])
-        state = evolve(role, history)
-        self.calls.append((role, aggregate_type, aggregate_id, message_id))
+        stream = self.histories.setdefault(aggregate_id, [])
+        state = evolve(role, stream)
         if message_id is not None and message_id in self.seen:
             return state, False
         decision = decide(state)
         for kind, data in decision.events:
-            version = len(history) + 1
-            eid = stable_id(role, aggregate_id, kind, str(version))
-            history.append({"event_id": eid, "type": kind, "data": data, "version": version})
-            notification = integration_message(role, kind, aggregate_id, version, eid, data)
-            if notification:
-                self.outbox.append(notification)
-        assert decision.messages == []  # no orchestration commands or replies
+            version = len(stream) + 1
+            eid = stable_id(role, aggregate_id, str(version))
+            stream.append({"type": kind, "data": data, "version": version, "event_id": eid})
+            outgoing = integration_message(role, kind, aggregate_id, version, eid, data)
+            if outgoing:
+                self.integration.append(outgoing)
+        self.outbox.extend(decision.messages)
         if message_id is not None:
             self.seen.add(message_id)
-        return evolve(role, history), True
+        return evolve(role, stream), True
+
+    def state(self, oid):
+        return evolve(self.role, self.histories.get(oid, []))
+
+    def kinds(self, oid):
+        return [e["type"] for e in self.histories.get(oid, [])]
 
 
-def run(reject):
-    stores = {role: FakeEventStore(role) for role in ("order", "accounting", "kitchen")}
-    state = create_order(stores["order"], {
-        "consumer_id": "c1", "restaurant_id": "restaurant-4",
-        "items": [{"price": 10, "quantity": 2}], "reject_kitchen": reject,
-    })
-    oid = state["order_id"]
-    queue = list(stores["order"].outbox)
+def order_payload(**flags):
+    return {"consumer_id": "c", "restaurant_id": "r", "items": [{"menu_item_id": "pizza", "name": "Pizza", "price": 10, "quantity": 2}], **flags}
+
+
+def test_aggregate_requires_preconditions_and_idempotent_transitions():
+    empty = {"exists": False, "version": 0}
+    for invalid in (AuthorizeAccount("o", 20), ApproveOrder("o"), ApproveTicket("o"), StartDelivery("o"), CompleteDelivery("o")):
+        with pytest.raises(ValueError):
+            process(invalid, empty)
+    result = process(ValidateAccount("o", {"total": 20}), empty)
+    assert result.messages == []
+    assert result.events[0][0] == "AccountValidated"
+    store = MemoryStore("delivery")
+    for command in [CreateDelivery("o"), CreateDelivery("o"), StartDelivery("o"), StartDelivery("o"),
+                    CompleteDelivery("o"), CompleteDelivery("o"), StartDelivery("o")]:
+        store.execute(role="delivery", aggregate_type="Delivery", aggregate_id="o", message_id=None,
+                      decide=lambda state: process(command, state))
+    assert store.state("o")["status"] == "COMPLETED"
+    assert store.kinds("o") == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
+    assert [ev["version"] for ev in store.integration] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("flags,payment,kitchen,order,delivery", [
+    ({}, "AUTHORIZED", "APPROVED", "APPROVED", "CREATED"),
+    ({"reject_account": True}, "INVALID", None, "CANCELLED", None),
+    ({"reject_kitchen": True}, "VALIDATED", "REJECTED", "CANCELLED", None),
+    ({"reject_payment": True}, "DECLINED", "REJECTED", "CANCELLED", None),
+])
+def test_all_business_paths(flags, payment, kitchen, order, delivery):
+    stores, oid, trace, _ = run(flags)
+    for role, expected in (("accounting", payment), ("kitchen", kitchen), ("order", order), ("delivery", delivery)):
+        assert stores[role].state(oid).get("status") == expected
+    if delivery:
+        assert stores["order"].kinds(oid) == ["OrderCreated", "OrderApproved"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated", "AccountAuthorized"]
+        assert stores["kitchen"].kinds(oid) == ["TicketCreated", "TicketApproved"]
+        assert stores["delivery"].kinds(oid) == ["DeliveryCreated"]
+    elif flags.get("reject_payment"):
+        assert stores["kitchen"].kinds(oid) == ["TicketCreated", "TicketRejected"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated", "AccountAuthorizationFailed"]
+    elif flags.get("reject_kitchen"):
+        assert stores["kitchen"].kinds(oid) == ["TicketCreationFailed"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated"]
+    else:
+        assert stores["accounting"].kinds(oid) == ["AccountValidationFailed"]
+    assert "AuthorizationVoided" not in stores["accounting"].kinds(oid)
+
+from lab.choreography_handlers import HANDLERS
+
+
+def run(flags=None, pause_delivery=False):
+    stores = {role: MemoryStore(role) for role in HANDLERS}
+    oid = create_order(stores["order"], order_payload(**(flags or {})))["order_id"]
+    queue = list(stores["order"].integration)
     trace = []
     while queue:
-        assert len(trace) < 15, "Choreography event cycle!"
+        assert len(trace) < 20, "Unexpected choreography cycle"
         event = queue.pop(0)
         trace.append(event["type"])
-        matching_roles = [role for role, handler in HANDLERS.items() if event["type"] in handler.subscriptions]
-        for role in matching_roles:
-            before = len(stores[role].outbox)
-            assert handle_delivery(stores[role], role, event)
-            queue.extend(stores[role].outbox[before:])
-    return stores, oid, trace
+        for role, handler in HANDLERS.items():
+            if event["type"] not in handler.subscriptions:
+                continue
+            if pause_delivery and role == "delivery":
+                return stores, oid, trace, event
+            store = stores[role]
+            start = len(store.integration)
+            assert handle_delivery(store, role, event)
+            assert not handle_delivery(store, role, event)
+            assert not store.outbox, "Choreography must emit only integration events"
+            queue.extend(store.integration[start:])
+    return stores, oid, trace, None
 
 
-@pytest.mark.parametrize("reject, order_status, accounting_status, expected_trace", [
-    (False, "APPROVED", "AUTHORIZED", [
-        "integration.order.created", "integration.accounting.authorized",
-        "integration.kitchen.accepted",
-    ]),
-    (True, "CANCELLED", "VOIDED", [
-        "integration.order.created", "integration.accounting.authorized",
-        "integration.kitchen.rejected", "integration.accounting.voided",
-
-    ]),
+@pytest.mark.parametrize("flags,expected", [
+    ({}, ["order.created", "accounting.validated", "kitchen.created", "accounting.authorized", "kitchen.approved", "order.approved", "delivery.created"]),
+    ({"reject_account": True}, ["order.created", "accounting.invalid", "order.cancelled"]),
+    ({"reject_kitchen": True}, ["order.created", "accounting.validated", "kitchen.creation_failed", "order.cancelled"]),
+    ({"reject_payment": True}, ["order.created", "accounting.validated", "kitchen.created", "accounting.declined", "kitchen.rejected", "order.cancelled"]),
 ])
-def test_complete_choreography_with_local_es_stores(reject, order_status, accounting_status, expected_trace):
-    stores, oid, trace = run(reject)
-    assert trace == expected_trace
-    assert evolve("order", stores["order"].histories[oid])["status"] == order_status
-    assert evolve("accounting", stores["accounting"].histories[oid])["status"] == accounting_status
-    assert evolve("kitchen", stores["kitchen"].histories[oid])["status"] == (
-        "REJECTED" if reject else "ACCEPTED")
-    assert len(stores) == 3
-    assert all("SagaOrchestrator" not in str(event) for store in stores.values()
-               for stream in store.histories.values() for event in stream)
+def test_decentralized_event_workflow(flags, expected):
+    stores, oid, trace, _ = run(flags)
+    assert trace == ["integration." + event for event in expected]
+    assert set(stores) == {"order", "accounting", "kitchen", "delivery"}
+    assert all(not store.outbox for store in stores.values())
 
 
-def test_duplicate_event_is_discarded_by_accounting_inbox():
-    stores, oid, _ = run(False)
-    first = stores["order"].outbox[0]
-    before = list(stores["accounting"].histories[oid])
-    assert handle_delivery(stores["accounting"], "accounting", first) is False
-    assert stores["accounting"].histories[oid] == before
-    assert len(stores["accounting"].outbox) == 1
+def test_post_pivot_delivery_recovery_does_not_repeat_business_effects():
+    stores, oid, _, event = run(pause_delivery=True)
+    assert stores["order"].state(oid)["status"] == "APPROVED"
+    assert stores["accounting"].state(oid)["status"] == "AUTHORIZED"
+    assert not stores["delivery"].state(oid)["exists"]
+    delivery = stores["delivery"]
+    assert handle_delivery(delivery, "delivery", event)
+    assert not handle_delivery(delivery, "delivery", event)
+    assert delivery.kinds(oid) == ["DeliveryCreated"]
+    assert not delivery.outbox
+    before = {role: list(store.histories[oid]) for role, store in stores.items() if role != "delivery"}
+    for cmd in (StartDelivery(oid), CompleteDelivery(oid)):
+        delivery.execute(role="delivery", aggregate_type="Delivery", aggregate_id=oid, message_id=None,
+                         decide=lambda state: process(cmd, state))
+    assert delivery.kinds(oid) == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
+    assert all(stores[role].histories[oid] == history for role, history in before.items())
 
 
-def test_distinct_event_can_be_processed_without_new_domain_event():
-    stores, oid, _ = run(False)
-    original = stores["order"].outbox[0]
-    new = {**original, "message_id": stable_id("new-message")}
-    assert handle_delivery(stores["accounting"], "accounting", new)
-    assert len(stores["accounting"].histories[oid]) == 1
-    assert len(stores["accounting"].seen) == 2
-    assert len(stores["accounting"].outbox) == 1  # no duplicate business fact
-
-
-def test_aggregate_only_proposes_events_no_transport():
-    command = AuthorizeAccount("o-1", 12, "restaurant-4", False)
-    decision = process(command, {"exists": False, "version": 0})
-    assert isinstance(decision, Decision)
-    assert decision.events[0][0] == "AccountAuthorized"
-    assert decision.events[0][1]["restaurant_id"] == "restaurant-4"
-    assert decision.messages == []
-
-
-def test_handlers_reject_unexpected_integration_events():
-    fake = FakeEventStore("kitchen")
-    with pytest.raises(ValueError, match="Unexpected Kitchen"):
-        handle_delivery(fake, "kitchen", {"type": "integration.order.created",
-             "order_id": "o1", "message_id": stable_id("m"), "data": {}})
-
-
-def test_every_published_integration_event_has_an_explicit_subscriber():
-    """A mandatory RabbitMQ publish cannot silently drop a terminal notification."""
+def test_routing_covers_all_workflow_events_and_terminal_facts():
     from lab.domain import INTEGRATION_EVENTS
-    # Binding rules are derived from these same handler subscriptions in messaging.py.
-    bindings = {name for handler in HANDLERS.values() for name in handler.subscriptions}
-    assert set(INTEGRATION_EVENTS.values()) == bindings
-    assert all(name.startswith("integration.") for name in bindings)
-    assert "OrderApproved" not in INTEGRATION_EVENTS
-    assert "OrderCancelled" not in INTEGRATION_EVENTS
+    bindings = {event for handler in HANDLERS.values() for event in handler.subscriptions}
+    assert bindings <= set(INTEGRATION_EVENTS.values())
+    assert "integration.order.approved" in HANDLERS["delivery"].subscriptions
+    assert all(not event.startswith("command.") for event in bindings)
+    assert "integration.delivery.completed" not in bindings  # autonomous terminal event
