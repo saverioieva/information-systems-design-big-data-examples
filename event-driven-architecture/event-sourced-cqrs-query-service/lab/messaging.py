@@ -18,6 +18,7 @@ BINDINGS = {
     "order": ["command.order.*"],
     "accounting": ["command.account.*"],
     "kitchen": ["command.kitchen.*"],
+    "delivery": ["command.delivery.*"],
     "orchestrator": ["order.created", "reply.#"],
 }
 

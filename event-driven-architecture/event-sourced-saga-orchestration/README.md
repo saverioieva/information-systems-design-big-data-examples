@@ -179,6 +179,14 @@ ORDER BY outbox_id DESC LIMIT 30;
 
 `make inspect-order`, `make inspect-accounting`, `make inspect-kitchen`, `make inspect-delivery` and `make inspect-saga` run equivalent SQL from the terminal. `aggregate_heads.version` is the stream's concurrency checkpoint. `inbox.message_id` provides deduplication. `outbox.published_at` tracks confirmed publications, not exactly-once processing. In RabbitMQ Management, inspect `es.saga.bus` and the `es.saga.*` queues; do not consume messages destructively while the demo runs.
 
+## Why this lab uses an explicit Event Store
+
+The explicit Event Store in [`lab/storage.py`](lab/storage.py) uses `psycopg`, not the Python `eventsourcing` library. This makes the transaction boundary visible: `execute()` locks the aggregate head (`SELECT ... FOR UPDATE`), checks the Inbox for a repeated message ID, replays the stream with `evolve()`, evaluates the local command, and commits new events, the stream-head version, applicable Inbox records and Outbox intents together. Publishing to RabbitMQ happens separately; duplicate deliveries are possible. The store uses a unique `(aggregate_id, version)` constraint and does not implement the snapshot mechanism from the earlier Order lab.
+
+The `events.aggregate_id` and `events.version` columns correspond to `originator_id` and `originator_version` in the [framework-based Event-Sourced Orders lab](../event-sourced-orders/). Likewise, `event_type` and `payload` correspond conceptually to the framework's `topic` and `state`, but use a different physical encoding. `event_id` identifies a stored event; `inbox.message_id` identifies an incoming message. See the [chapter-wide comparison](../README.md#event-sourcing-framework-based-vs-explicit-implementation).
+
+The optional pseudo-event reply exercise below persists a reply intent as `SagaReplyRequestedEvent` instead of the default reply Outbox entry. It retains a separate publication checkpoint; the local Event Store remains authoritative.
+
 ## Follow commands, local decisions and durable replies
 
 ```mermaid

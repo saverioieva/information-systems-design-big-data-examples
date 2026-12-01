@@ -1,5 +1,5 @@
-# Each Saga service has its own PostgreSQL Event Store. The external Order
-# History Service owns a fifth, distinct data store: MongoDB (read model only).
+# Each Saga service and Delivery have independent PostgreSQL Event Stores.
+# The Order History Service owns a separate MongoDB read model.
 x-pg-common: &pg-common
   image: postgres:16
   environment:
@@ -93,6 +93,9 @@ services:
   kitchen-db:
     <<: *pg-common
     volumes: [kitchen_events:/var/lib/postgresql/data]
+  delivery-db:
+    <<: *pg-common
+    volumes: [delivery_events:/var/lib/postgresql/data]
   saga-db:
     <<: *pg-common
     volumes: [saga_events:/var/lib/postgresql/data]
@@ -121,6 +124,17 @@ services:
       rabbit: {condition: service_healthy}
       topics: {condition: service_completed_successfully}
 
+  delivery:
+    <<: *api-common
+    environment:
+      <<: *api-env
+      SERVICE_ROLE: delivery
+      DATABASE_URL: postgresql://demo:demo@delivery-db:5432/events
+    depends_on:
+      rabbit: {condition: service_healthy}
+      delivery-db: {condition: service_healthy}
+      stream-bridge: {condition: service_started}
+    ports: ["127.0.0.1:8216:8000"]
   order:
     <<: *api-common
     environment:
@@ -130,6 +144,7 @@ services:
     depends_on:
       rabbit: {condition: service_healthy}
       order-db: {condition: service_healthy}
+      delivery: {condition: service_healthy}
       stream-bridge: {condition: service_started}
     ports: ["127.0.0.1:8211:8000"]
   accounting:
@@ -177,14 +192,16 @@ services:
       ORDER_INTERNAL_URL: http://order:8000
       ACCOUNTING_INTERNAL_URL: http://accounting:8000
       KITCHEN_INTERNAL_URL: http://kitchen:8000
+      DELIVERY_INTERNAL_URL: http://delivery:8000
     depends_on:
       history-db: {condition: service_healthy}
       topics: {condition: service_completed_successfully}
       order: {condition: service_started}
       accounting: {condition: service_started}
       kitchen: {condition: service_started}
+      delivery: {condition: service_started}
     ports: ["127.0.0.1:8215:8000"]
-  # SQL browser for the four independent PostgreSQL Event Stores.
+  # SQL browser for the five independent PostgreSQL Event Stores.
   # Database inspection UI, included in normal startup.
   adminer:
     image: adminer:4
@@ -196,6 +213,8 @@ services:
       kitchen-db:
         condition: service_healthy
       saga-db:
+        condition: service_healthy
+      delivery-db:
         condition: service_healthy
     ports: ["127.0.0.1:8184:8080"]
 
@@ -217,6 +236,7 @@ services:
       ORDER_URL: http://order:8000
       ACCOUNTING_URL: http://accounting:8000
       KITCHEN_URL: http://kitchen:8000
+      DELIVERY_URL: http://delivery:8000
       SAGA_URL: http://orchestrator:8000
       QUERY_URL: http://history:8000
       RABBITMQ_URL: amqp://lab:lab@rabbit:5672/%2F
@@ -240,5 +260,6 @@ volumes:
   accounting_events:
   kitchen_events:
   saga_events:
+  delivery_events:
   history_views:
   demo_shared:

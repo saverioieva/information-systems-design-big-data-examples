@@ -14,6 +14,7 @@ ENDPOINTS = {
     "order": (os.getenv("ORDER_INTERNAL_URL", "http://order:8000"), "/internal/orders/"),
     "accounting": (os.getenv("ACCOUNTING_INTERNAL_URL", "http://accounting:8000"), "/internal/authorizations/"),
     "kitchen": (os.getenv("KITCHEN_INTERNAL_URL", "http://kitchen:8000"), "/internal/tickets/"),
+    "delivery": (os.getenv("DELIVERY_INTERNAL_URL", "http://delivery:8000"), "/internal/deliveries/"),
 }
 
 
@@ -52,6 +53,7 @@ async def find_order_by_composition(order_id: str):
         "order_status": order["status"],
         "payment_status": views["accounting"]["status"] if views["accounting"] else "NOT_STARTED",
         "kitchen_status": views["kitchen"]["status"] if views["kitchen"] else "NOT_STARTED",
+        "delivery_status": views["delivery"]["status"] if views["delivery"] else "NOT_STARTED",
         "strategy": "API_COMPOSITION",
         "queried_services": list(ENDPOINTS),
         "elapsed_ms": round((time.perf_counter() - start) * 1000, 2),

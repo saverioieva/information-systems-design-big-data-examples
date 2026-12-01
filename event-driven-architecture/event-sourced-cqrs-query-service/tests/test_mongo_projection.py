@@ -21,20 +21,22 @@ def test_projection_is_one_document_with_checkpoints_and_idempotency():
                     restaurant_id="r1", total=18.0)
     assert db.project(created) is True
     assert db.project(created) is False
-    assert db.project(event("integration.accounting.authorized", "accounting", 1)) is True
-    assert db.project(event("integration.kitchen.accepted", "kitchen", 1)) is True
+    assert db.project(event("integration.accounting.validated", "accounting", 1)) is True
+    assert db.project(event("integration.accounting.authorized", "accounting", 2)) is True
+    assert db.project(event("integration.kitchen.created", "kitchen", 1)) is True
+    assert db.project(event("integration.kitchen.approved", "kitchen", 2)) is True
     assert db.project(event("integration.order.approved", "order", 2)) is True
     doc = db.orders.find_one({"_id": "o-1"})
     assert doc["order_status"] == "APPROVED"
     assert doc["payment_status"] == "AUTHORIZED"
-    assert doc["kitchen_status"] == "ACCEPTED"
-    assert doc["source_versions"] == {"order": 2, "accounting": 1, "kitchen": 1}
+    assert doc["kitchen_status"] == "APPROVED"
+    assert doc["source_versions"] == {"order": 2, "accounting": 2, "kitchen": 2}
     assert "timeline" not in doc
-    assert set(doc["processed_message_ids"]) == {"order-1", "order-2", "accounting-1", "kitchen-1"}
-    assert doc["revision"] == 4
+    assert set(doc["processed_message_ids"]) == {"order-1", "order-2", "accounting-1", "accounting-2", "kitchen-1", "kitchen-2"}
+    assert doc["revision"] == 6
     assert db.orders.count_documents({}) == 1
     assert db.stats()["orders"] == 1
-    assert db.stats()["processed_messages"] == 4
+    assert db.stats()["processed_messages"] == 6
 
 
 def test_late_old_record_cannot_overwrite_new_status():
@@ -61,3 +63,16 @@ def test_reset_erases_derived_projection_only():
     db.reset()
     assert db.find_order("o-1") is None
     assert db.stats() == {"orders": 0, "processed_messages": 0}
+
+
+def test_delivery_projection_handles_duplicates_and_old_versions():
+    db = store()
+    db.project(event("integration.delivery.completed", "delivery", 3))
+    db.project(event("integration.delivery.created", "delivery", 1))
+    db.project(event("integration.delivery.started", "delivery", 2))
+    assert not db.project(event("integration.delivery.completed", "delivery", 3))
+    assert db.find_order("o-1")["delivery_status"] == "COMPLETED"
+    doc = db.orders.find_one({"_id": "o-1"})
+    assert doc["source_versions"]["delivery"] == 3
+    assert doc["revision"] == 3
+    assert "timeline" not in doc

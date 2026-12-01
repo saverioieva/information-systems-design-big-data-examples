@@ -185,6 +185,12 @@ ORDER BY outbox_id DESC LIMIT 30;
 
 `make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` and `make inspect-delivery` are terminal equivalents. In each database `events` is authoritative, `aggregate_heads` tracks the latest stream version, `inbox` deduplicates messages and `outbox` durably records outgoing integration notifications. RabbitMQ Management displays exchange bindings and queue depth; do not destructively consume the queues during a live demo.
 
+## Why this lab uses an explicit Event Store
+
+The explicit Event Store in [`lab/storage.py`](lab/storage.py) uses `psycopg`, not the Python `eventsourcing` library. This makes the transaction boundary visible: `execute()` locks the aggregate head (`SELECT ... FOR UPDATE`), checks the Inbox for a repeated message ID, replays the stream with `evolve()`, evaluates the local command, and commits new events, the stream-head version, applicable Inbox records and Outbox intents together. Publishing to RabbitMQ happens separately; duplicate deliveries are possible. The store uses a unique `(aggregate_id, version)` constraint and does not implement the snapshot mechanism from the earlier Order lab.
+
+The `events.aggregate_id` and `events.version` columns correspond to `originator_id` and `originator_version` in the [framework-based Event-Sourced Orders lab](../event-sourced-orders/). Likewise, `event_type` and `payload` correspond conceptually to the framework's `topic` and `state`, but use a different physical encoding. `event_id` identifies a stored event; `inbox.message_id` identifies an incoming message. See the [chapter-wide comparison](../README.md#event-sourcing-framework-based-vs-explicit-implementation).
+
 ## Follow the source code
 
 | File | Responsibility |

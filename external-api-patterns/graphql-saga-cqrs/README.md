@@ -39,6 +39,8 @@ flowchart TD
 - **CQRS**: `orderView` calls the History Service once and reads a single MongoDB projection. The projection is asynchronous and contains current denormalized state, not a timeline.
 - **Messaging**: the existing RabbitMQ-based backend uses its Transactional Outboxes; the Messaging Bridge selectively forwards `integration.#` messages to Kafka for read-side retention/replay. No Debezium or subscriptions are introduced here.
 
+**Event Store implementation:** the reused Chapter 5 backend uses explicit PostgreSQL Event Stores built with `psycopg`, not the Python `eventsourcing` library used by the standalone Event-Sourced Orders lab. In Adminer, `aggregate_id` and `version` have the same conceptual meaning as `originator_id` and `originator_version` in that earlier lab. The gateways neither implement Event Sourcing nor access these databases directly: they call the backend HTTP APIs. MongoDB remains a derived CQRS read model. See the [Chapter 5 implementation comparison](../../event-driven-architecture/README.md#event-sourcing-framework-based-vs-explicit-implementation).
+
 ## 1. Start the entire stack
 
 Requirements: Docker Engine/Desktop, Docker Compose **v2.20.3+** (for `include`), GNU Make, enough memory for the Chapter 5 stack plus two gateways, and the full repository directory layout.

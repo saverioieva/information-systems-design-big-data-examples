@@ -1,17 +1,25 @@
 # Event-Sourced Saga + Kafka + MongoDB Order History Service (CQRS)
 
-This laboratory extends [Event-Sourced Saga Orchestration](../event-sourced-saga-orchestration/) **without changing its business workflow**. It keeps the four independent Event-Sourced services (Order, Accounting, Kitchen and Saga Orchestrator) and introduces an **external, query-only Order History Service** with its **own MongoDB**. Kafka streams business **Integration Events** into the history projection; RabbitMQ continues to handle Saga commands and replies.
+This laboratory extends [Event-Sourced Saga Orchestration](../event-sourced-saga-orchestration/) **without changing its business workflow**. Order, Accounting, Kitchen, Delivery and the Saga Orchestrator each own an independent PostgreSQL Event Store. Payment authorization is the pivot; the Saga completes only after the retriable creation of Delivery. A separate external, query-only Order History Service owns MongoDB. Kafka streams business Integration Events into its projection; RabbitMQ continues to handle Saga commands and replies.
 
 The use case is the **same `findOrder(orderId)` query**, implemented in two ways:
 
-1. **API Composition**: the external History Service calls the internal Order, Accounting and Kitchen REST APIs **on every request**. Those calls are affected by network latency, timeouts, partial outages and mixed-time snapshots; we recap circuit breakers and other mitigation approaches rather than reimplementing them.
+1. **API Composition**: the external History Service calls the internal Order, Accounting, Kitchen and Delivery REST APIs **on every request**. Those calls are affected by network latency, timeouts, partial outages and mixed-time snapshots; we recap circuit breakers and other mitigation approaches rather than reimplementing them.
 2. **CQRS**: the History Service reads **one MongoDB document**, asynchronously materialized from Kafka events. It is independent of source-service availability at query time, but may lag behind the authoritative events.
 
-The MongoDB projection stores **current query state**, not an event log. This is a simplified Order History Service inspired by the query-only service discussed in *Microservices Patterns* (Richardson): its sources are Order, Accounting and Kitchen rather than a full Order/Delivery/Accounting system.
+The MongoDB projection stores **current query state**, not an event log. This is a simplified Order History Service inspired by the query-only service discussed in *Microservices Patterns* (Richardson): its sources are Order, Accounting, Kitchen and Delivery. The Saga Orchestrator owns its own stream but does not publish query-side Integration Events.
 
 **CQRS does not require Event Sourcing, Kafka, MongoDB, or physically separate databases.** Those are deliberate design choices here to connect the chapter's Event Sourcing, event streaming, NoSQL and cross-service query topics.
 
-## Architecture: four PostgreSQL Event Stores plus one MongoDB read model
+## Persistence implementation: Event Store vs. read model
+
+The explicit Event Store in [`lab/storage.py`](lab/storage.py) uses `psycopg`, not the Python `eventsourcing` library. This makes the transaction boundary visible: `execute()` locks the aggregate head (`SELECT ... FOR UPDATE`), checks the Inbox for a repeated message ID, replays the stream with `evolve()`, evaluates the local command, and commits new events, the stream-head version, applicable Inbox records and Outbox intents together. Publishing to RabbitMQ happens separately; duplicate deliveries are possible. The store uses a unique `(aggregate_id, version)` constraint and does not implement the snapshot mechanism from the earlier Order lab.
+
+The `events.aggregate_id` and `events.version` columns correspond to `originator_id` and `originator_version` in the [framework-based Event-Sourced Orders lab](../event-sourced-orders/). Likewise, `event_type` and `payload` correspond conceptually to the framework's `topic` and `state`, but use a different physical encoding. `event_id` identifies a stored event; `inbox.message_id` identifies an incoming message. See the [chapter-wide comparison](../README.md#event-sourcing-framework-based-vs-explicit-implementation).
+
+MongoDB here is not an alternative Event Store. The projection consumer materializes current order, payment, kitchen and delivery state from Kafka Integration Events. Its source versions, message IDs and revision are projection metadata, not an authoritative domain event history. This differs from the custom MongoDB Event Store in the standalone Order lab, which stores the aggregate event stream and snapshots.
+
+## Architecture: five PostgreSQL Event Stores plus one MongoDB read model
 
 ```mermaid
 flowchart TB
@@ -19,10 +27,12 @@ flowchart TB
     History -->|Composition: HTTP fan-out| Order[Order Service]
     History -->|Composition: HTTP fan-out| Accounting[Accounting Service]
     History -->|Composition: HTTP fan-out| Kitchen[Kitchen Service]
+    History -->|Composition: HTTP fan-out| Delivery[Delivery Service]
     History -->|CQRS: local document read| Mongo[(MongoDB: order_history)]
     Order --> OP[(Order PostgreSQL Event Store)]
     Accounting --> AP[(Accounting PostgreSQL Event Store)]
     Kitchen --> KP[(Kitchen PostgreSQL Event Store)]
+    Delivery --> DP[(Delivery PostgreSQL Event Store)]
     Saga[Saga Orchestrator] --> SP[(Saga PostgreSQL Event Store)]
     Rabbit{{RabbitMQ: commands and replies}}
     Order <-->|Saga messages| Rabbit
@@ -32,12 +42,14 @@ flowchart TB
     Order -.->|local Integration Outbox| Rabbit
     Accounting -.->|local Integration Outbox| Rabbit
     Kitchen -.->|local Integration Outbox| Rabbit
+    Rabbit <-->|Saga commands and replies| Delivery
+    Delivery -.->|local Integration Outbox| Rabbit
     Rabbit -->|durable integration queue| Bridge[RabbitMQ-to-Kafka Bridge]
     Bridge -->|key = order_id| Kafka[(Kafka: orders.integration)]
     Kafka -->|group = order-history-view| History
 ```
 
-There are **five physically separate databases**: four PostgreSQL instances with the authoritative event streams and a fifth database **of a different type**, MongoDB, owned exclusively by the History Service. MongoDB contains **derived read documents**, not an authoritative Event Store. No service reads another service's database.
+There are **six physically separate databases**: five PostgreSQL instances with authoritative event streams and a sixth database of a different type, MongoDB, owned exclusively by the History Service. MongoDB contains **derived read documents**, not an authoritative Event Store. No service reads another service's database.
 
 ### Why use RabbitMQ and Kafka together?
 
@@ -53,12 +65,12 @@ A Kafka **partition offset** is not an Event Store Aggregate **version**. Kafka 
 
 ## Saga command boundary (same as the preceding lab)
 
-The four event-sourced source services use the **same separated participant architecture** as the [Saga Orchestration lab](../event-sourced-saga-orchestration/):
+The five event-sourced services use the **same separated participant architecture** as the [Saga Orchestration lab](../event-sourced-saga-orchestration/):
 
 ```mermaid
 flowchart LR
     SO[Saga Orchestrator] -->|Saga command| R{{RabbitMQ}}
-    R --> SH[AccountingSagaHandler / KitchenSagaHandler / OrderSagaHandler]
+    R --> SH[Participant Saga handlers]
     SH -->|typed local command| AS[AggregateApplicationService]
     AS -->|process command| D[Own Domain Aggregate]
     D -->|business events| AS
@@ -69,17 +81,52 @@ flowchart LR
 
 `lab/saga_handlers.py` converts incoming requests such as `command.account.authorize` into domain objects such as `AuthorizeAccount`. `lab/domain.py` defines **pure `process(command, state)`** decisions and `apply(role, state, event)` replay, with no RabbitMQ knowledge. `lab/application.py` coordinates Event Store persistence and the Outbox reply message; `lab/orchestration.py` owns the Saga state machine and chooses the next command. **Kafka consumers and MongoDB projection handlers are separate read-side concerns**, not participant Saga handlers: they consume *Integration Events* to update query documents and never issue commands to authoritative Aggregates.
 
-These responsibilities and Saga message contracts are identical to the preceding standalone Saga lab; **only the external Kafka/MongoDB read side has been added**.
+The business workflow and Saga message contracts are identical to the standalone Orchestration lab. Only the external Kafka/MongoDB read side is added here. Delivery creation is a retriable Saga step; starting and completing delivery are independent local transactions.
 
-**Participant replies use the same Outbox-only strategy as the separate Orchestration lab:** the authoritative participant `events` table contains `AccountAuthorized`, `TicketAccepted` and similar domain events; reply envelopes (`reply.*`) are stored in `outbox`, not as `SagaReplyRequested` pseudo-events. The latter technique is a valid alternative discussed in the lecture slides, but not implemented here. The CQRS Kafka bridge publishes **integration events**, not Saga reply messages.
+**Participant replies use the same Outbox-only strategy as the separate Orchestration lab:** the authoritative participant `events` table contains `AccountValidated`, `AccountAuthorized`, `TicketCreated`, `TicketApproved` and similar domain events; reply envelopes (`reply.*`) are stored in `outbox`, not as `SagaReplyRequested` pseudo-events. The latter technique is a valid alternative discussed in the lecture slides, but not implemented here. The CQRS Kafka bridge publishes **integration events**, not Saga reply messages.
+
+## Create Order workflow and transaction types
+
+All three Event-Sourced Saga labs use the same business workflow. **Successful payment authorization is the pivot**, not order approval. Before it, a business rejection can trigger backward recovery; after it, the remaining operations must finish through forward recovery. The demo uses `CancelOrder` for the FTGO-style Reject Order compensation.
+
+| Step | Service | Transaction type | Local domain event (success) | Compensation / failure outcome |
+|---|---|---|---|---|
+| Create order | Order | Compensatable | `OrderCreated` | `CancelOrder` → `OrderCancelled` |
+| Validate account | Accounting | Validation before pivot | `AccountValidated` | Invalid account → cancel order |
+| Create ticket | Kitchen | Compensatable | `TicketCreated` | `RejectTicket` → `TicketRejected` if payment is declined |
+| **Authorize payment** | **Accounting** | **Pivot** | `AccountAuthorized` | If declined, reject ticket, then cancel order |
+| Approve ticket | Kitchen | Retriable | `TicketApproved` | Retry technical failure |
+| Approve order | Order | Retriable | `OrderApproved` | Retry technical failure |
+| Create delivery | Delivery | Retriable | `DeliveryCreated` | Retry technical failure |
+
+Account validation is intentionally modeled inside Accounting rather than introducing a separate Consumer Service. It records a per-order validation decision; it does not change a real customer account or reserve money. Authorization is also simulated. `reject_account`, `reject_kitchen`, and `reject_payment` are deterministic teaching flags, not production inputs. Creating a ticket reserves the ticket in `CREATED`; approving it is a separate operation. Rejection at ticket creation records `TicketCreationFailed`, rather than creating a usable ticket. A declined authorization records `AccountAuthorizationFailed`; there is no successful authorization to void.
+
+After successful authorization no ordinary business rejection is modeled in the remaining steps. A temporarily unavailable service is recovered through durable messages and retry/redelivery, not by rolling back the authorized payment. This is a simplified implementation of the retriable-transaction assumption: permanent technical failures still require operational intervention. It does not implement a production retry scheduler, bounded exponential backoff or a dead-letter workflow.
+
+### Delivery lifecycle is local after creation
+
+Only `CreateDelivery` is part of the create-order workflow. The following commands are **independent local transactions**, not Saga steps:
+
+| Command | Domain event | Resulting state |
+|---|---|---|
+| `CreateDelivery` | `DeliveryCreated` | `CREATED` |
+| `StartDelivery` | `DeliveryStarted` | `STARTED` |
+| `CompleteDelivery` | `DeliveryCompleted` | `COMPLETED` |
+
+The delivery ID is the order UUID in this lab. An existing delivery is not created again; repeating an already satisfied transition does not append another event. Completing before starting returns HTTP 409. An unsuccessful create-order workflow never creates a delivery.
 
 ## Run the demo
 
-Requirements: Docker Compose v2, `make`, and enough RAM for **four PostgreSQL containers, MongoDB, Kafka and RabbitMQ**. Stop the previous Saga lab first because host ports overlap.
+Requirements: Docker Compose v2, `make`, and enough RAM for **five PostgreSQL containers, MongoDB, Kafka and RabbitMQ**. Stop the previous Saga lab first because host ports overlap.
 
 ```bash
 make up
 make demo-comparison
+make demo-compensation
+make demo-reject-account
+make demo-reject-kitchen
+make demo-delivery-retry
+make demo-delivery
 make inspect-query
 make kafka-info
 make kafka-groups
@@ -93,26 +140,18 @@ make down
 The main external REST API is the **Order History Service**, Swagger **<http://localhost:8215/docs>**:
 
 ```text
-GET /find-order/{order_id}/composition   # live 3-service HTTP composition
+GET /find-order/{order_id}/composition   # live 4-service HTTP composition
 GET /find-order/{order_id}/cqrs          # local MongoDB projection
 ```
 
-`make demo-comparison` creates an Order, waits for Saga completion and the Kafka-driven MongoDB projection, then calls both `findOrder` strategies **for the same order**. Responses include Order, payment and Kitchen status. Timings are observations, **not a benchmark**.
+`make demo-comparison` creates an Order, waits for Saga completion and the Kafka-driven MongoDB projection, then calls both `findOrder` strategies **for the same order**. Responses include Order, payment, Kitchen and Delivery status. Timings are observations, **not a benchmark**.
 
-### Updating an existing installation
+### Updating from the previous workflow
 
-If you update the lab source files, run `make up` to rebuild the running application services. The comparison targets also rebuild the one-off `demo` image before executing the scripts, since this tools-profile service is not started by `make up`. Docker reuses unchanged build layers.
+The new workflow changes the event vocabulary, durable RabbitMQ routing and persisted Saga state. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-aligned`, `saga-choreography-aligned`, or `cqrs-aligned`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
+For ordinary source-only updates, `make up` rebuilds the service images and comparison targets rebuild the tools-profile `demo` image (`--build`). If needed, use `docker compose build demo`. Rebuilding images alone does not migrate old event streams or pending messages.
 
-If a comparison prints both HTTP 200 results and then fails with a 404 for the removed `/order-history/{order_id}` endpoint, the demo image (or the local script) is outdated. Check that `scripts/compare.py` no longer requests that endpoint, then run:
-
-```bash
-docker compose build demo
-make demo-comparison
-```
-
-Rebuilding the demo image does not delete database volumes or reset Kafka offsets. Do not use `make reset` to resolve this issue.
-
-Use **Kafbat Kafka UI** at **<http://localhost:8087>** to inspect `orders.integration`, its three partitions, keyed records, the `order-history-view` group and lag. RabbitMQ Management remains at **<http://localhost:15683>** (`lab` / `lab`). The four source services' Swagger ports are `8211` (Order), `8212` (Accounting), `8213` (Kitchen), and `8214` (Orchestrator).
+Use **Kafbat Kafka UI** at **<http://localhost:8087>** to inspect `orders.integration`, its three partitions, keyed records, the `order-history-view` group and lag. RabbitMQ Management remains at **<http://localhost:15683>** (`lab` / `lab`). The source-service Swagger ports are `8211` (Order), `8212` (Accounting), `8213` (Kitchen), `8214` (Orchestrator), and `8216` (Delivery).
 
 ### Web interfaces
 
@@ -120,63 +159,104 @@ The database and messaging inspection UIs start automatically with `make up`. No
 
 | Interface | URL | What to inspect |
 |---|---|---|
+| Delivery Swagger UI | <http://localhost:8216/docs> | Delivery creation status, start and complete |
 | Order History Swagger UI | <http://localhost:8215/docs> | Live composition and CQRS query |
-| Adminer | <http://localhost:8184> | Four authoritative PostgreSQL Event Stores (`demo` / `demo`, database `events`) |
+| Adminer | <http://localhost:8184> | Five authoritative PostgreSQL Event Stores (`demo` / `demo`, database `events`) |
 | Mongo Express | <http://localhost:8187> | Derived MongoDB read model (`order_history.order_history`), no web login |
 | Kafka UI | <http://localhost:8087> | Integration Events, partitions and consumer offsets |
 | RabbitMQ Management | <http://localhost:15683> | Saga commands/replies and integration routes (`lab` / `lab`) |
 
 See the guided inspection below for the database and collection names and how to compare the same Order ID across the interfaces. All exposed ports are bound to localhost.
 
-## Guided demo: what to see in each system
+## Guided demo: observe the write side and the read side
 
-Run the following **in order** after `make up`, from this directory. This stack includes the four Event-Sourced services of the Saga lab **plus** Kafka, the bridge, MongoDB, and the external Order History Service. It uses a small custom PostgreSQL Event Store (`psycopg`) and explicit `process()`/`apply()` code, **not** Python's `eventsourcing` package, which appears in `event-sourced-orders/`.
+Run `make demo-comparison` and copy the new Order UUID printed by the script. Alternatively create an order manually in Order Swagger (`POST /orders`, Try it out, Execute):
 
-| Run | What the script does | What you should observe |
-|---|---|---|
-| `make demo-comparison` | Creates a new Order, waits for Saga `COMPLETED`, waits for the MongoDB read model to catch up, then queries the **same** order with both strategies. | Both `/composition` and `/cqrs` return HTTP **200** with compatible Order/payment/Kitchen statuses. |
-| `make inspect-query` | Executes a MongoDB query against `order_history.order_history`. | `order_status`, `payment_status`, `kitchen_status`, `source_versions`, `processed_message_ids`, and `revision` for projected orders. |
-| `make kafka-groups` | Inspects Kafka consumer-group progress. | Group `order-history-view`, offsets and lag for `orders.integration`; these are **not Aggregate versions**. |
-| `make demo-outage` | Creates another completed Order, then stops Kitchen temporarily and queries it again. | Live API Composition returns **503**; the CQRS route continues to serve the last MongoDB projection. The Make recipe starts Kitchen again on exit. |
-| `make demo-catchup` | Stops the History consumer, creates an Order and restarts History. | Kafka retains Integration Events while History is offline; the consumer catches up from its own committed offsets. |
-| `make rebuild-projection` | Clears the **derived** MongoDB documents, resets History group's offsets to earliest **retained** Kafka records, and restarts the consumer. | Reconstructed projections, without deleting any of the four authoritative PostgreSQL Event Stores. Run the comparison first to create a consumer group with offsets. |
+```json
+{
+  "consumer_id": "consumer-101",
+  "restaurant_id": "restaurant-4",
+  "items": [
+    {"menu_item_id": "pizza", "name": "Pizza", "price": 14.0, "quantity": 1},
+    {"menu_item_id": "water", "name": "Water", "price": 2.0, "quantity": 2}
+  ],
+  "reject_account": false,
+  "reject_kitchen": false,
+  "reject_payment": false
+}
+```
 
-**Trace a single Order ID** from the `make demo-comparison` output: (1) `GET /events/{id}` of each source service shows local Aggregate events; (2) Kafbat Kafka UI **<http://localhost:8087> → Topics → `orders.integration`** shows Kafka integration messages keyed by that Order ID; (3) **Consumer Groups → `order-history-view`** shows the History consumer's offsets; (4) MongoDB collection `order_history` contains the materialized current view. The view can be **eventually consistent**—do not infer synchronous completion from an Event Store append.
+The initial status is `PENDING`. Query Saga Swagger `GET /sagas/{order_id}` until `COMPLETED`. The successful workflow crosses the pivot (`pivot_passed: true`) and completes only after `DeliveryCreated`. Expected source states in the normal Outbox mode:
 
-### Browse the four PostgreSQL Event Stores using Adminer
+| Service | Final state | Domain events | Version |
+|---|---|---|---:|
+| Order | `APPROVED` | `OrderCreated`, `OrderApproved` | 2 |
+| Accounting | `AUTHORIZED` | `AccountValidated`, `AccountAuthorized` | 2 |
+| Kitchen | `APPROVED` | `TicketCreated`, `TicketApproved` | 2 |
+| Delivery | `CREATED` | `DeliveryCreated` | 1 |
+| Saga Orchestrator | `COMPLETED` | `SagaOrchestratorCreated`, six requests, six replies, `SagaCompleted` | 14 |
 
-Adminer starts automatically with `make up`.
+### Browse the five PostgreSQL Event Stores using Adminer
 
-Open **<http://localhost:8184>** → select **PostgreSQL** → **Username:** `demo`, **Password:** `demo`, **Database:** `events`. Select **Server** `order-db`, `accounting-db`, `kitchen-db`, or `saga-db` (the names of four independent Compose services). After login, click **SQL command** and inspect:
+Open <http://localhost:8184>, select PostgreSQL, server `order-db`, `accounting-db`, `kitchen-db`, `delivery-db` or `saga-db`, database `events`, user/password `demo` / `demo`. Inspect the `events` table using the following SQL (the Saga stream ID is `saga:<ORDER_ID>`):
 
 ```sql
-SELECT aggregate_id, version, event_type, payload
-FROM events ORDER BY occurred_at, version LIMIT 100;
+SELECT aggregate_id, version, event_type, payload, occurred_at
+FROM events
+WHERE aggregate_id = '<ORDER_ID>'
+ORDER BY version;
+
 SELECT aggregate_id, aggregate_type, version FROM aggregate_heads;
 SELECT message_id, processed_at FROM inbox ORDER BY processed_at DESC LIMIT 20;
-SELECT outbox_id, routing_key, published_at FROM outbox ORDER BY outbox_id DESC LIMIT 30;
+SELECT routing_key, payload, published_at FROM outbox
+ORDER BY outbox_id DESC LIMIT 30;
 ```
+
+The participant Integration Events are stored in their Outboxes, then published to RabbitMQ and forwarded by the bridge. In Kafka UI (<http://localhost:8087>), select topic `orders.integration`, open Messages, and filter by the UUID key. Observe the business facts, source versions and offsets. These are Integration Events, not Saga commands or the orchestrator's events.
 
 ### Browse the CQRS read model using Mongo Express
 
-Mongo Express starts automatically with `make up` and connects to the `history-db` service on the internal Compose network. It is not another database: it is a web interface for inspecting the existing MongoDB read model.
+Open <http://localhost:8187>, choose database `order_history` and collection `order_history`. Find the document with `_id` equal to your order UUID. Wait for catch-up and refresh; the current-state document should show:
 
-1. Run `make demo-comparison` and copy the `order_id` from the returned query result. This command waits for the projection to catch up.
-2. Open **<http://localhost:8187>**. No username or password is required for this local teaching GUI.
-3. Select database **`order_history`**, then collection **`order_history`**. If the collection is empty, create an order through the demo and refresh the page.
-4. Open the document whose `_id` matches the Order ID from step 1 (a string, not an ObjectId). Inspect its JSON fields:
-   - `order_status`, `payment_status`, `kitchen_status`, `total`: materialized query state from multiple source services.
-   - `source_versions`: independent checkpoints of the source aggregate streams, not Kafka offsets.
-   - `processed_message_ids`: deduplication information used by the projection, not the events themselves.
-   - `revision`: optimistic concurrency counter for the MongoDB document; `updated_at`: time of the last applied message.
-5. Open [Order History Swagger UI](http://localhost:8215/docs). Execute `GET /find-order/{order_id}/cqrs` using that same ID, then `GET /find-order/{order_id}/composition`. Compare the business fields returned by both strategies with the MongoDB document. Internal deduplication metadata is not exposed by the query API.
-6. Run `make demo-outage` to compare live composition and the stored read model when Kitchen is temporarily unavailable. The CQRS result reflects the last projected state, not a guarantee of current source state.
+```json
+{
+  "order_status": "APPROVED",
+  "payment_status": "AUTHORIZED",
+  "kitchen_status": "APPROVED",
+  "delivery_status": "CREATED",
+  "source_versions": {"order": 2, "accounting": 2, "kitchen": 2, "delivery": 1}
+}
+```
 
-Use Mongo Express for inspection only: editing or deleting documents manually bypasses projection logic. Adminer cannot browse MongoDB. As CLI and desktop alternatives, use `make inspect-query` or MongoDB Compass with connection `mongodb://localhost:27019/`, database `order_history`, collection `order_history`.
+The document also contains the denormalized `consumer_id`, `restaurant_id`, `total`, deduplication IDs, revision and update time. It does not contain a timeline. In History Swagger (<http://localhost:8215/docs>), execute both `GET /find-order/{order_id}/composition` and `GET /find-order/{order_id}/cqrs` with the same UUID. The live strategy calls the four business services; the CQRS strategy reads a single MongoDB document. Compare their business fields and `queried_services`, not just latency.
 
-The GUI has authentication disabled and is exposed only on `127.0.0.1`; this configuration is for local experimentation, not production.
+## Backward recovery versus forward recovery
 
-**Practical comparison:** Adminer answers "what did the authoritative service persist?"; Kafka UI answers "which integration records were published and what has the consumer read?"; MongoDB answers "what is the external query service currently able to return?". These are **three different storage/processing boundaries**.
+The three failure scenarios use the same workflow as the standalone Orchestration lab. They all create new UUIDs and the Saga ends `COMPENSATED` with `pivot_passed: false`.
+
+| Demo / input | Accounting | Kitchen | Order | Delivery |
+|---|---|---|---|---|
+| `make demo-reject-account` / `reject_account: true` | `INVALID` | Not created | `CANCELLED` | Not created |
+| `make demo-reject-kitchen` / `reject_kitchen: true` | `VALIDATED` | `REJECTED` | `CANCELLED` | Not created |
+| `make demo-compensation` / `reject_payment: true` | `DECLINED` | `REJECTED` | `CANCELLED` | Not created |
+
+The last scenario exercises compensation of **two earlier local transactions**: the pending ticket and the pending order. No `AccountAuthorized` event is persisted on a declined payment.
+
+For a post-pivot technical outage, run `make demo-delivery-retry`. It stops Delivery, creates an order, proves the Saga is `RUNNING / CREATING_DELIVERY` while Accounting, Kitchen and Order are successful, then restarts Delivery and verifies exactly one `DeliveryCreated` and `SagaCompleted`. The command is durable in `es.saga.delivery`; the broker redelivers if processing fails. MongoDB can temporarily show `APPROVED` order and `NOT_STARTED` delivery, since the read side is asynchronous and the Saga is not complete. Refresh the projection after recovery. No compensating action is triggered after the pivot.
+
+## Delivery workflow: from creation to completion
+
+After `make demo-comparison`, use the successful UUID in Delivery Swagger (<http://localhost:8216/docs>):
+
+1. `GET /deliveries/{order_id}` returns `CREATED`, version 1.
+2. `POST /deliveries/{order_id}/start` returns `STARTED`, version 2.
+3. `POST /deliveries/{order_id}/complete` returns `COMPLETED`, version 3.
+4. Retry a successful transition and inspect `GET /events/{order_id}`: only `DeliveryCreated`, `DeliveryStarted`, and `DeliveryCompleted` exist.
+5. In Kafka UI inspect `integration.delivery.created`, `integration.delivery.started`, and `integration.delivery.completed`, keyed by the UUID.
+6. In Mongo Express refresh the same document. `delivery_status` becomes `COMPLETED`, `source_versions.delivery` becomes 3. Other business fields are unchanged; there is no event timeline in MongoDB.
+7. In History Swagger compare both query strategies. In Saga Swagger confirm that the original Saga is still `COMPLETED`, version 14. The two later delivery commands do not call the orchestrator.
+
+Run `make demo-delivery` for the automated version, including the projection checks.
 
 ## Live API Composition versus the CQRS read model
 
@@ -187,6 +267,7 @@ sequenceDiagram
     participant O as Order API
     participant A as Accounting API
     participant K as Kitchen API
+    participant D as Delivery API
     participant Mongo as MongoDB
     Client->>H: findOrder(id) / composition
     par Live fan-out
@@ -198,15 +279,18 @@ sequenceDiagram
     and
         H->>K: GET /internal/tickets/id
         K-->>H: Kitchen state
+    and
+        H->>D: GET /internal/deliveries/id
+        D-->>H: Delivery state
     end
-    H-->>Client: Join three live responses
+    H-->>Client: Join four live responses
     Client->>H: findOrder(id) / cqrs
     H->>Mongo: findOne(_id = orderId)
     Mongo-->>H: Precomputed order view
     H-->>Client: One local document result
 ```
 
-The composition endpoint has a bounded **1.5-second timeout**. It returns HTTP **503** if an internal dependency is unavailable, and does **not** implement circuit breakers, retries or a distributed consistent snapshot. Those are already covered in previous labs and can be recapped briefly.
+Each composition HTTP call has a bounded **1.5-second timeout**. It returns HTTP **503** if an internal dependency is unavailable, and does **not** implement circuit breakers, retries or a distributed consistent snapshot. Those are already covered in previous labs and can be recapped briefly.
 
 ```bash
 make demo-outage
@@ -218,7 +302,7 @@ The demo stops Kitchen after materializing the order. **API Composition fails wi
 
 ```mermaid
 sequenceDiagram
-    participant Src as Order / Accounting / Kitchen
+    participant Src as Order / Accounting / Kitchen / Delivery
     participant Pg as Local PostgreSQL Outbox
     participant R as RabbitMQ
     participant B as Bridge
@@ -237,21 +321,11 @@ sequenceDiagram
     H->>Kafka: Commit Kafka offset
 ```
 
-Each `order_history` MongoDB document contains a **denormalized current-state view**: `order_status`, `payment_status`, `kitchen_status`, `consumer_id`, `restaurant_id`, and `total`. For example, after a successful Saga, all three statuses should indicate success (`APPROVED`, `AUTHORIZED`, `ACCEPTED`). These fields are updated as Integration Events arrive, rather than assembled from source APIs at query time.
+Each `order_history` MongoDB document contains a **denormalized current-state view**: `order_status`, `payment_status`, `kitchen_status`, `delivery_status`, `consumer_id`, `restaurant_id`, and `total`. For example, after a successful Saga, the business statuses indicate success (`APPROVED`, `AUTHORIZED`, `APPROVED`, `CREATED`). The projection may lag at any intermediate state, including `NOT_STARTED` for Delivery. These fields are updated as Integration Events arrive, rather than assembled from source APIs at query time.
 
 The document also contains technical metadata: `processed_message_ids` (deduplication), `source_versions` (one checkpoint per source Aggregate), `revision` (optimistic concurrency counter), and `updated_at`. Projection updates use an atomic conditional **single-document compare-and-swap**. A duplicate message does not increment the revision; a delayed older record cannot overwrite newer state, although a late creation event can fill missing order metadata. No multi-document transaction is needed for this one-order read model. The internal projection statistics count orders and distinct processed messages, not stored events.
 
 **Storage boundaries:** PostgreSQL owns the authoritative domain events, Kafka retains the Integration Events used for streaming and replay, and MongoDB stores the current state needed by the query. The read model does not copy the event history. The in-document message-ID list is deliberately simple and grows with distinct messages; a production system would need a deduplication retention strategy or a separate Inbox, taking atomicity and MongoDB's document size limit into account.
-
-### Updating an existing lab without losing data
-
-If MongoDB already contains documents from an earlier version of this lab, updating the application image alone will not remove the old `timeline` field. After `make up` (which rebuilds the service), run the following once to remove only that obsolete field. All current-state fields, checkpoints, message IDs, Kafka offsets and authoritative PostgreSQL events are preserved:
-
-```bash
-docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.updateMany({timeline: {$exists: true}}, {$unset: {timeline: ""}})'
-```
-
-Alternatively, use `make rebuild-projection` after confirming the required Integration Events are still retained in Kafka. Do not reset the entire Compose stack just to remove this field.
 
 ## Kafka retention, replay and catch-up
 
@@ -265,7 +339,7 @@ This stops the History Service, creates a new Saga order, and starts History aga
 make rebuild-projection
 ```
 
-This **stops the Kafka consumer**, clears **only** MongoDB's derived history documents, resets `order-history-view`'s Kafka offsets to the **earliest retained positions**, and starts the consumer again to rebuild the projection. The four PostgreSQL Event Stores are **untouched**. Run `make demo-comparison` at least once before this command so the consumer group has committed offsets.
+This **stops the Kafka consumer**, clears **only** MongoDB's derived history documents, resets `order-history-view`'s Kafka offsets to the **earliest retained positions**, and starts the consumer again to rebuild the projection. The five PostgreSQL Event Stores are **untouched**. Run `make demo-comparison` at least once before this command so the consumer group has committed offsets.
 
 **Critical limitation:** Kafka retention is finite unless configured otherwise. Replaying from the earliest *retained* Kafka offset can reconstruct a complete view only while the required Integration Event history is still available. A production rebuild needs a retained authoritative event archive, a durable source replay mechanism, or a coordinated snapshot/backfill strategy. This differs from the **unbounded local Event Store stream replay** demonstrated in lab 02.
 
@@ -291,9 +365,9 @@ This **stops the Kafka consumer**, clears **only** MongoDB's derived history doc
 
 | Slide group | What this lab shows |
 |---|---|
-| 24–30 | Event-sourced participants and Saga Orchestrator with four independent Event Stores. |
+| 24–30 | Event-sourced Saga participants, Saga Orchestrator including the pivot and retriable creation of Delivery, with five independent Event Stores. |
 | 31–35 | Order History Query Service, API Composition vs CQRS and an independent read database. |
 | 36–40 | MongoDB read model, idempotent event handlers and projection update strategies. |
 | 41–44 | Kafka consumer-group offsets, eventual consistency, catch-up and reconstruction. |
 
-**Scope and limitations:** This is a local teaching demo, not a production messaging platform. The unprotected MongoDB connection and reset endpoints are strictly for a trusted localhost environment; no production authentication, ACLs, DLQ, monitoring or schema migrations are provided. RabbitMQ and Kafka provide **at-least-once** delivery, not globally exactly-once processing. Source services do not share databases. The existing Saga Isolation countermeasures, circuit breakers and distributed tracing remain separate concerns.
+**Scope and limitations:** This is a local teaching demo, not a production messaging platform. The simplified delivery transitions (no real rider allocation or tracking), unprotected MongoDB connection and reset endpoints are strictly for a trusted localhost environment; no production authentication, ACLs, DLQ, monitoring or schema migrations are provided. RabbitMQ and Kafka provide **at-least-once** delivery, not globally exactly-once processing. Source services do not share databases. The existing Saga Isolation countermeasures, circuit breakers and distributed tracing remain separate concerns.

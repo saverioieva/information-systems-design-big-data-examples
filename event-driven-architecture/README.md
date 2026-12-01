@@ -40,7 +40,32 @@ All commands below run **inside the corresponding example directory**. Read each
 
 **Aligned Saga workflow (Labs 5–7):** Create Order → Validate Account → Create Ticket → **Authorize Payment (pivot)** → Approve Ticket → Approve Order → Create Delivery (last retriable step). Before the pivot, a business rejection compensates pending work. After the pivot, unavailable participants recover through durable messages and retry/redelivery. Delivery then evolves independently (`CREATED` → `STARTED` → `COMPLETED`). Lab 5 uses decentralized Integration Events; Labs 6 and 7 use an event-sourced Orchestrator. Only Lab 7 adds Kafka/MongoDB CQRS. Each exposes `make demo-compensation` (payment decline), `make demo-reject-account`, `make demo-reject-kitchen`, `make demo-delivery-retry`, and `make demo-delivery`. See each README for fresh-project guidance when upgrading old persisted workflows.
 
-**Event Sourcing library choice:** [`event-sourced-orders/`](event-sourced-orders/) uses Python **`eventsourcing` 9.x**, whose `Aggregate` and `@event` decorator encapsulate the concepts taught as `process()` and `apply()`. Both adapters reuse the domain and mapper; PostgreSQL uses the library persistence module, while MongoDB uses a custom bounded single-document Event Store. The Choreography/Saga/CQRS labs instead use a **small explicit PostgreSQL Event Store with `psycopg`** so that participants' `process(command)` and `apply(event)`, per-service Inbox/Outbox and Saga coordination can be inspected directly in code. The different implementations are intentional; neither framework is a prerequisite for the other.
+### Event Sourcing: framework-based vs. explicit implementation
+
+Event Sourcing is an architectural pattern, not a particular Python library. The labs intentionally use two levels of abstraction:
+
+| Lab | Implementation | What to observe |
+|---|---|---|
+| [Event-Sourced Orders](event-sourced-orders/) | Python `eventsourcing` 9.x for the domain, event mapping and PostgreSQL persistence; a custom MongoDB adapter reuses the same domain and mapper | Aggregates, event replay, snapshots, optimistic version checks and interchangeable storage adapters |
+| [Saga Choreography](event-sourced-saga-choreography/), [Saga Orchestration](event-sourced-saga-orchestration/) and [CQRS](event-sourced-cqrs-query-service/) | Explicit PostgreSQL Event Store built with `psycopg`, without the `eventsourcing` library | Typed commands, `process()` / `apply()` / `evolve()`, stream locking, and atomic Event Store + Inbox + Outbox writes within each service |
+
+The explicit implementation exposes the local transaction boundary needed for the distributed messaging exercises. This is a teaching choice, not a limitation of the `eventsourcing` library: a framework-based implementation could also integrate reliable messaging and deduplication.
+
+The same concepts have different physical representations:
+
+| Concept | `eventsourcing` PostgreSQL | Custom Saga/CQRS PostgreSQL | MongoDB Event Store (Lab 4) |
+|---|---|---|---|
+| Aggregate identity | `originator_id` | `aggregate_id` | document `_id` |
+| Event's aggregate version | `originator_version` | `version` | `events[].version` |
+| Event type | `topic` (Python class path) | `event_type` | `events[].topic` |
+| Event data | `state` (serialized bytes) | `payload` (JSONB) | `events[].state` |
+| Stream identity/version uniqueness | `(originator_id, originator_version)` | `(aggregate_id, version)` | conditional append using `_id` and root `version` |
+
+`originator_id` means the identity of the object that originated the domain event; in this lab that object is an aggregate. It is not a message ID, event ID or correlation ID. The custom store also assigns a separate `event_id` to each event and uses `inbox.message_id` for message deduplication.
+
+The custom Saga stores replay their event streams without the snapshot mechanism of Lab 4. They serialize local writes with a PostgreSQL stream-head row lock and enforce unique event versions; they do not use Lab 4's identical expected-version API. For default messaging flows, events, stream-head updates, Inbox records (when handling a message) and Outbox intents commit in one **local** database transaction. Broker publication is separate and may be repeated. The optional pseudo-event reply demo illustrates a different durable reply publication mechanism.
+
+Finally, MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in the CQRS lab it holds a derived current-state read model, not an event stream. See the [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) for a reuse of the latter backend.
 
 ## How the examples fit together
 

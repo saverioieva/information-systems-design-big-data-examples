@@ -168,6 +168,8 @@ ORDER BY originator_version;
 
 `topic` identifies the Python event class; `state` is the library's serialized JSON payload stored as bytes. The event identity is the pair `(originator_id, originator_version)`. `order_head` is an additional derived SQL projection with the current version and schema information; it is **not** the event store. Its update is a separate transaction and is not guaranteed atomic with event appends.
 
+**Why `originator_id` instead of `aggregate_id`?** `eventsourcing` calls the object that emits a domain event its *originator*. Here that object is the Order aggregate, so `originator_id` is the order UUID (the aggregate ID), and `originator_version` is its version at the event. `topic` identifies the event class and `state` contains the serialized event data. These are framework naming conventions, not additional domain concepts. In the later [Saga and CQRS labs](../README.md#event-sourcing-framework-based-vs-explicit-implementation), the corresponding columns are `aggregate_id`, `version`, `event_type` and `payload`. A message ID is a separate identifier used for deduplication.
+
 ### MongoDB — one bounded document per event stream
 
 In Mongo Express, select `orders_es` → `order_streams`. Open the document whose `_id` equals the UUID returned by port 8103. Inspect `version`, `events`, `snapshots` and `processedMessageIds`. The event topic and serialized state carry the same domain information as the PostgreSQL rows.
@@ -270,6 +272,8 @@ collection.update_one(
 The real code includes snapshot and processed-ID updates when needed. If another writer has advanced the version, no document matches and the API returns `409` (unless the same message was already accepted). This is a storage-level check, not an in-memory lock. PostgreSQL rejects duplicate event versions through its unique constraint. Both adapters check the state read from the Event Store before applying a command.
 
 **MongoDB trade-off:** this deliberately bounded aggregate document avoids multi-document transactions. The BSON document limit is 16 MiB, and the adapter reads the entire stream document even when replay begins from a snapshot. It illustrates the mechanism but is not suitable for unbounded streams. A production design might store individual event documents and coordinate stream heads and Inbox records using transactions on a replica set. Neither adapter in this lab implements reliable broker publishing, notification-log equivalence or global exactly-once delivery.
+
+**Why the later labs use a custom Event Store:** this example concentrates on the aggregate lifecycle, snapshots and interchangeable persistence adapters. The later Saga labs implement the Event Store explicitly with `psycopg` to expose how event appends, Inbox deduplication and Outbox intents share a local transaction. They do not use the `eventsourcing` library or its snapshot infrastructure. Both approaches implement Event Sourcing; neither requires the other. The MongoDB Event Store here is authoritative, unlike the derived MongoDB projection in the CQRS lab.
 
 ## 7. Connect the code to the lecture slides
 

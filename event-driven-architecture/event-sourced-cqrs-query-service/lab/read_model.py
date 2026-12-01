@@ -33,13 +33,13 @@ class QueryStore:
         """Record each message once and update state only for newer source versions.
 
         Kafka and RabbitMQ can redeliver events. Ordering is tracked PER source
-        Aggregate (order/accounting/kitchen), never across independent services.
+        Aggregate (order/accounting/kitchen/delivery), never across independent services.
         """
         kind = envelope["type"]
         if not kind.startswith("integration."):
             raise ValueError(f"Not an integration event: {kind}")
         source = envelope["source"]
-        if source not in ("order", "accounting", "kitchen"):
+        if source not in ("order", "accounting", "kitchen", "delivery"):
             raise ValueError(f"Unknown integration event source: {source}")
         order_id = envelope["order_id"]
         version = int(envelope["version"])
@@ -58,6 +58,7 @@ class QueryStore:
                         "order_status": "UNKNOWN",
                         "payment_status": "NOT_STARTED",
                         "kitchen_status": "NOT_STARTED",
+                        "delivery_status": "NOT_STARTED",
                         "source_versions": {},
                         "processed_message_ids": [],
                         "revision": 0,
@@ -103,6 +104,7 @@ class QueryStore:
             "order_status": document.get("order_status"),
             "payment_status": document.get("payment_status"),
             "kitchen_status": document.get("kitchen_status"),
+            "delivery_status": document.get("delivery_status", "NOT_STARTED"),
             "updated_at": document["updated_at"].isoformat(),
             "source_versions": document.get("source_versions", {}),
         }

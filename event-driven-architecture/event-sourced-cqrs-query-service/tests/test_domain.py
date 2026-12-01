@@ -1,199 +1,180 @@
-"""The same tests run for both the Saga and CQRS applications."""
+"""Exercise the real local decisions, handlers and replay without a broker/database."""
 from dataclasses import dataclass, field
 
 import pytest
-
-from lab.domain import (ApproveOrder, AuthorizeAccount, CancelOrder, CreateOrder,
-                        Decision, PrepareTicket, VoidAuthorization,
-                        evolve, integration_message, message, process)
+from lab.domain import (CreateDelivery, StartDelivery, CompleteDelivery, ValidateAccount, AuthorizeAccount,
+                        ApproveOrder, ApproveTicket, CreateTicket, RejectTicket, CancelOrder,
+                        evolve, integration_message, stable_id, process)
 from lab.handlers import create_order, handle_delivery
-from lab.orchestration import advance_saga
-from lab.saga_handlers import (AccountingSagaHandler, KitchenSagaHandler, OrderSagaHandler,
-                               SagaOrchestratorHandler)
-
-
-def recorded(types):
-    return [{"type": kind, "data": data, "version": index + 1}
-            for index, (kind, data) in enumerate(types)]
 
 
 @dataclass
-class FakeEventStore:
-    histories: dict[str, list[dict]] = field(default_factory=dict)
-    seen: set[str] = field(default_factory=set)
-    outbox: list[dict] = field(default_factory=list)
-    calls: list[tuple] = field(default_factory=list)
+class MemoryStore:
+    role: str
+    histories: dict = field(default_factory=dict)
+    seen: set = field(default_factory=set)
+    outbox: list = field(default_factory=list)
+    integration: list = field(default_factory=list)
 
     def execute(self, *, role, aggregate_type, aggregate_id, message_id, decide):
-        self.calls.append((role, aggregate_type, aggregate_id, message_id))
-        history = self.histories.setdefault(aggregate_id, [])
-        state = evolve(role, history)
-        if message_id in self.seen:
+        assert role == self.role
+        stream = self.histories.setdefault(aggregate_id, [])
+        state = evolve(role, stream)
+        if message_id is not None and message_id in self.seen:
             return state, False
         decision = decide(state)
-        for kind, payload in decision.events:
-            history.append({"type": kind, "data": payload, "version": len(history) + 1})
+        for kind, data in decision.events:
+            version = len(stream) + 1
+            eid = stable_id(role, aggregate_id, str(version))
+            stream.append({"type": kind, "data": data, "version": version, "event_id": eid})
+            outgoing = integration_message(role, kind, aggregate_id, version, eid, data)
+            if outgoing:
+                self.integration.append(outgoing)
         self.outbox.extend(decision.messages)
         if message_id is not None:
             self.seen.add(message_id)
-        return evolve(role, history), True
+        return evolve(role, stream), True
+
+    def state(self, oid):
+        return evolve(self.role, self.histories.get(oid, []))
+
+    def kinds(self, oid):
+        return [e["type"] for e in self.histories.get(oid, [])]
 
 
-def test_saga_happy_event_sourced_transitions():
-    oid = "order-1"
-    state = evolve("orchestrator", [])
-    start = message("order.created", oid, {"total": 20, "restaurant_id": "r", "reject": False})
-    decision = advance_saga(start, state)
-    assert [x[0] for x in decision.events] == ["SagaOrchestratorCreated", "SagaCommandRequested"]
-    state = evolve("orchestrator", recorded(decision.events))
-    assert state["step"] == "AUTHORIZING"
-    authorized = message("reply.account.authorized", oid, {"restaurant_id": "r", "reject": False})
-    decision2 = advance_saga(authorized, state)
-    assert decision2.messages[0]["type"] == "command.kitchen.prepare"
-    state = evolve("orchestrator", recorded(decision.events + decision2.events))
-    accepted = message("reply.kitchen.accepted", oid, {})
-    decision3 = advance_saga(accepted, state)
-    assert decision3.messages[0]["type"] == "command.order.approve"
-    state = evolve("orchestrator", recorded(decision.events + decision2.events + decision3.events))
-    finish = advance_saga(message("reply.order.approved", oid, {}), state)
-    state = evolve("orchestrator", recorded(decision.events + decision2.events + decision3.events + finish.events))
-    assert state["status"] == "COMPLETED"
-    assert advance_saga(accepted, state).events == []
+def order_payload(**flags):
+    return {"consumer_id": "c", "restaurant_id": "r", "items": [{"menu_item_id": "pizza", "name": "Pizza", "price": 10, "quantity": 2}], **flags}
 
 
-def test_saga_kitchen_rejection_triggers_void_before_cancel():
-    oid = "order-2"
-    events = advance_saga(message("order.created", oid,
-                  {"total": 20, "restaurant_id": "r", "reject": True}), evolve("orchestrator", [])).events
-    state = evolve("orchestrator", recorded(events))
-    d = advance_saga(message("reply.account.authorized", oid, {"reject": True, "restaurant_id": "r"}), state)
-    assert d.messages[0]["data"]["reject"] is True
-    events += d.events
-    state = evolve("orchestrator", recorded(events))
-    d = advance_saga(message("reply.kitchen.rejected", oid, {}), state)
-    assert d.messages[0]["type"] == "command.account.void"
-    events += d.events
-    state = evolve("orchestrator", recorded(events))
-    d = advance_saga(message("reply.account.voided", oid, {}), state)
-    assert d.messages[0]["type"] == "command.order.cancel"
-    events += d.events
-    state = evolve("orchestrator", recorded(events))
-    d = advance_saga(message("reply.order.cancelled", oid, {}), state)
-    assert evolve("orchestrator", recorded(events + d.events))["status"] == "COMPENSATED"
+def test_aggregate_requires_preconditions_and_idempotent_transitions():
+    empty = {"exists": False, "version": 0}
+    for invalid in (AuthorizeAccount("o", 20), ApproveOrder("o"), ApproveTicket("o"), StartDelivery("o"), CompleteDelivery("o")):
+        with pytest.raises(ValueError):
+            process(invalid, empty)
+    result = process(ValidateAccount("o", {"total": 20}), empty)
+    assert result.messages == []
+    assert result.events[0][0] == "AccountValidated"
+    store = MemoryStore("delivery")
+    for command in [CreateDelivery("o"), CreateDelivery("o"), StartDelivery("o"), StartDelivery("o"),
+                    CompleteDelivery("o"), CompleteDelivery("o"), StartDelivery("o")]:
+        store.execute(role="delivery", aggregate_type="Delivery", aggregate_id="o", message_id=None,
+                      decide=lambda state: process(command, state))
+    assert store.state("o")["status"] == "COMPLETED"
+    assert store.kinds("o") == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
+    assert [ev["version"] for ev in store.integration] == [1, 2, 3]
 
 
-def test_aggregate_process_does_not_generate_transport_messages():
-    authorize = process(AuthorizeAccount("o1", 10), evolve("accounting", []))
-    assert authorize.events == [("AccountAuthorized", {"order_id": "o1", "amount": 10})]
-    assert authorize.messages == []
-    assert process(AuthorizeAccount("o1", 10), evolve("accounting", recorded(authorize.events))).events == []
-    assert process(PrepareTicket("o1", "r", True), evolve("kitchen", [])).events[0][0] == "TicketRejected"
-
-
-def test_accounting_handler_translates_saga_message_and_records_outbox_reply():
-    store = FakeEventStore()
-    cmd = message("command.account.authorize", "o1", {"amount": 20, "reject": False})
-    assert handle_delivery(store, "accounting", cmd)
-    assert store.calls[0][:3] == ("accounting", "AccountAuthorization", "o1")
-    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
-    assert store.outbox[-1]["type"] == "reply.account.authorized"
-    assert handle_delivery(store, "accounting", cmd) is False
-    assert len(store.histories["o1"]) == 1
-    # Another, distinct command delivery can trigger a reply with no state change.
-    cmd2 = message("command.account.authorize", "o1", {"amount": 20}, seed="new")
-    assert handle_delivery(store, "accounting", cmd2)
-    assert [x["type"] for x in store.histories["o1"]] == ["AccountAuthorized"]
-    assert [m["type"] for m in store.outbox] == ["reply.account.authorized"] * 2
-    assert store.outbox[0]["message_id"] != store.outbox[1]["message_id"]
-
-
-def test_kitchen_handler_reply_uses_existing_ticket_decision():
-    store = FakeEventStore()
-    initial = message("command.kitchen.prepare", "o1", {"reject": True, "restaurant_id": "r"})
-    handle_delivery(store, "kitchen", initial)
-    assert store.histories["o1"][0]["type"] == "TicketRejected"
-    assert store.outbox[-1]["type"] == "reply.kitchen.rejected"
-    repeated = message("command.kitchen.prepare", "o1", {"reject": False}, seed="new")
-    handle_delivery(store, "kitchen", repeated)
-    assert store.outbox[-1]["type"] == "reply.kitchen.rejected"
-    assert len(store.histories["o1"]) == 1
-
-
-def test_order_handler_cannot_bypass_aggregate_invariants():
-    store = FakeEventStore()
-    create_order(store, {"consumer_id": "c", "restaurant_id": "r",
-                         "items": [{"price": 7, "quantity": 2}], "reject_kitchen": False})
-    oid = next(iter(store.histories))
-    handle_delivery(store, "order", message("command.order.approve", oid, {}))
-    assert store.histories[oid][1]["type"] == "OrderApproved"
-    with pytest.raises(ValueError, match="Cannot cancel"):
-        handle_delivery(store, "order", message("command.order.cancel", oid, {}))
-
-
-def test_orchestrator_handler_owns_saga_stream_not_participant_aggregate():
-    store = FakeEventStore()
-    start = message("order.created", "o1", {"total": 10, "restaurant_id": "r"})
-    handle_delivery(store, "orchestrator", start)
-    assert store.calls[-1][:3] == ("orchestrator", "SagaOrchestrator", "saga:o1")
-    assert store.outbox[-1]["type"] == "command.account.authorize"
-    assert handle_delivery(store, "orchestrator", start) is False
-    assert len(store.histories["saga:o1"]) == 2
-
-
-def test_all_services_have_distinct_saga_handlers():
-    assert len({AccountingSagaHandler, KitchenSagaHandler, OrderSagaHandler, SagaOrchestratorHandler}) == 4
-
-
-def test_integration_messages_include_aggregate_version():
-    out = integration_message("order", "OrderApproved", "o1", 3, "e1", {"order_id": "o1"})
-    assert out["type"] == "integration.order.approved"
-    assert out["version"] == 3
-    assert integration_message("orchestrator", "SagaCommandRequested", "o1", 5, "e2", {}) is None
-
-
-def test_order_replay_is_independent_of_read_database():
-    state = evolve("order", recorded([
-        ("OrderCreated", {"order_id": "o1", "consumer_id": "c", "restaurant_id": "r", "total": 12}),
-        ("OrderApproved", {"order_id": "o1"}),
-    ]))
-    assert state["status"] == "APPROVED" and state["version"] == 2
-
-
-@pytest.mark.parametrize("reject, expected_status, saga_status, payment_status", [
-    (False, "APPROVED", "COMPLETED", "AUTHORIZED"),
-    (True, "CANCELLED", "COMPENSATED", "VOIDED"),
+@pytest.mark.parametrize("flags,payment,kitchen,order,delivery", [
+    ({}, "AUTHORIZED", "APPROVED", "APPROVED", "CREATED"),
+    ({"reject_account": True}, "INVALID", None, "CANCELLED", None),
+    ({"reject_kitchen": True}, "VALIDATED", "REJECTED", "CANCELLED", None),
+    ({"reject_payment": True}, "DECLINED", "REJECTED", "CANCELLED", None),
 ])
-def test_end_to_end_saga_flow_without_broker_or_database(reject, expected_status,
-                                                           saga_status, payment_status):
-    """Exercise the real adapter/application/aggregate/Saga state machine together."""
-    stores = {role: FakeEventStore() for role in ("order", "accounting", "kitchen", "orchestrator")}
-    state = create_order(stores["order"], {
-        "consumer_id": "c", "restaurant_id": "restaurant-1",
-        "items": [{"price": 10, "quantity": 2}], "reject_kitchen": reject,
-    })
-    oid = state["order_id"]
+def test_all_business_paths(flags, payment, kitchen, order, delivery):
+    stores, oid, trace, _ = run(flags)
+    for role, expected in (("accounting", payment), ("kitchen", kitchen), ("order", order), ("delivery", delivery)):
+        assert stores[role].state(oid).get("status") == expected
+    if delivery:
+        assert stores["order"].kinds(oid) == ["OrderCreated", "OrderApproved"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated", "AccountAuthorized"]
+        assert stores["kitchen"].kinds(oid) == ["TicketCreated", "TicketApproved"]
+        assert stores["delivery"].kinds(oid) == ["DeliveryCreated"]
+    elif flags.get("reject_payment"):
+        assert stores["kitchen"].kinds(oid) == ["TicketCreated", "TicketRejected"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated", "AccountAuthorizationFailed"]
+    elif flags.get("reject_kitchen"):
+        assert stores["kitchen"].kinds(oid) == ["TicketCreationFailed"]
+        assert stores["accounting"].kinds(oid) == ["AccountValidated"]
+    else:
+        assert stores["accounting"].kinds(oid) == ["AccountValidationFailed"]
+    assert "AuthorizationVoided" not in stores["accounting"].kinds(oid)
+
+from lab.domain import message
+from lab.orchestration import advance_saga
+from lab.saga_handlers import HANDLERS
+
+
+def destination(kind):
+    if kind == "order.created" or kind.startswith("reply."):
+        return "orchestrator"
+    return {"order": "order", "account": "accounting", "kitchen": "kitchen", "delivery": "delivery"}[kind.split(".")[1]]
+
+
+def run(flags=None, pause_delivery=False):
+    stores = {role: MemoryStore(role) for role in HANDLERS}
+    oid = create_order(stores["order"], order_payload(**(flags or {})))["order_id"]
     queue = list(stores["order"].outbox)
-    visited = []
+    trace = []
     while queue:
-        assert len(visited) < 15, "Unexpected Saga message cycle"
-        msg = queue.pop(0)
-        visited.append(msg["type"])
-        kind = msg["type"]
-        if kind == "order.created" or kind.startswith("reply."):
-            target = "orchestrator"
-        elif kind.startswith("command.order."):
-            target = "order"
-        elif kind.startswith("command.account."):
-            target = "accounting"
-        elif kind.startswith("command.kitchen."):
-            target = "kitchen"
-        else:
-            raise AssertionError(f"Unexpected message: {kind}")
-        previous = len(stores[target].outbox)
-        handle_delivery(stores[target], target, msg)
-        queue.extend(stores[target].outbox[previous:])
-    assert evolve("order", stores["order"].histories[oid])["status"] == expected_status
-    assert evolve("orchestrator", stores["orchestrator"].histories[f"saga:{oid}"])["status"] == saga_status
-    assert evolve("accounting", stores["accounting"].histories[oid])["status"] == payment_status
-    assert any(kind == "command.kitchen.prepare" for kind in visited)
-    assert ("command.account.void" in visited) == reject
+        assert len(trace) < 30, "Unexpected Saga command cycle"
+        envelope = queue.pop(0)
+        kind = envelope["type"]
+        role = destination(kind)
+        if pause_delivery and role == "delivery":
+            return stores, oid, trace, envelope
+        trace.append(kind)
+        store = stores[role]
+        start = len(store.outbox)
+        assert handle_delivery(store, role, envelope)
+        assert not handle_delivery(store, role, envelope), "duplicate inbox message was processed twice"
+        queue.extend(store.outbox[start:])
+    return stores, oid, trace, None
+
+
+@pytest.mark.parametrize("flags,commands,final,pivot", [
+    ({}, ["validate", "create", "authorize", "approve", "approve", "create"], "COMPLETED", True),
+    ({"reject_account": True}, ["validate", "cancel"], "COMPENSATED", False),
+    ({"reject_kitchen": True}, ["validate", "create", "cancel"], "COMPENSATED", False),
+    ({"reject_payment": True}, ["validate", "create", "authorize", "reject", "cancel"], "COMPENSATED", False),
+])
+def test_saga_commands_follow_the_pivot(flags, commands, final, pivot):
+    stores, oid, trace, _ = run(flags)
+    assert [k.rsplit(".",1)[-1] for k in trace if k.startswith("command.")] == commands
+    saga = stores["orchestrator"].state(f"saga:{oid}")
+    assert saga["status"] == final and saga["pivot_passed"] is pivot
+    assert saga["step"] == "DONE"
+    if pivot:
+        assert stores["orchestrator"].kinds(f"saga:{oid}")[-1] == "SagaCompleted"
+        assert saga["version"] == 14
+    assert len({type(h) for h in HANDLERS.values()}) == 5
+
+
+def test_post_pivot_recovery_and_autonomous_delivery():
+    stores, oid, trace, command = run(pause_delivery=True)
+    orch = stores["orchestrator"]
+    saga_id = f"saga:{oid}"
+    waiting = orch.state(saga_id)
+    assert waiting["status"] == "RUNNING" and waiting["step"] == "CREATING_DELIVERY"
+    assert waiting["pivot_passed"] is True
+    assert stores["order"].state(oid)["status"] == "APPROVED"
+    assert not stores["delivery"].state(oid)["exists"]
+    # Unexpected delayed pre-pivot reply cannot move a post-pivot Saga backwards.
+    assert advance_saga(message("reply.account.declined", oid, {}), waiting).events == []
+    delivery = stores["delivery"]
+    assert handle_delivery(delivery, "delivery", command)
+    assert not handle_delivery(delivery, "delivery", command)
+    reply = delivery.outbox[-1]
+    assert handle_delivery(orch, "orchestrator", reply)
+    assert not handle_delivery(orch, "orchestrator", reply)
+    assert orch.state(saga_id)["status"] == "COMPLETED"
+    before = list(orch.histories[saga_id])
+    for cmd in (StartDelivery(oid), CompleteDelivery(oid)):
+        delivery.execute(role="delivery", aggregate_type="Delivery", aggregate_id=oid, message_id=None,
+                         decide=lambda state: process(cmd, state))
+    assert delivery.kinds(oid) == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
+    assert before == orch.histories[saga_id]
+
+
+def test_default_reply_outbox_and_replay(monkeypatch):
+    monkeypatch.delenv("SAGA_REPLY_MODE", raising=False)
+    store = MemoryStore("accounting")
+    cmd = message("command.account.validate", "o1", {"total": 20})
+    assert handle_delivery(store, "accounting", cmd)
+    assert store.kinds("o1") == ["AccountValidated"]
+    assert [msg["type"] for msg in store.outbox] == ["reply.account.validated"]
+    assert not handle_delivery(store, "accounting", cmd)
+    assert store.state("o1")["status"] == "VALIDATED"
+    again = message("command.account.validate", "o1", {"total": 20}, seed="distinct-request")
+    assert handle_delivery(store, "accounting", again)
+    assert store.kinds("o1") == ["AccountValidated"]
+    assert len(store.outbox) == 2
