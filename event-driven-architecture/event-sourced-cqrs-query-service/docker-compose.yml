@@ -1,5 +1,3 @@
-name: ch5-event-sourced-order-history
-
 # Each Saga service has its own PostgreSQL Event Store. The external Order
 # History Service owns a fifth, distinct data store: MongoDB (read model only).
 x-pg-common: &pg-common
@@ -186,7 +184,7 @@ services:
       accounting: {condition: service_started}
       kitchen: {condition: service_started}
     ports: ["127.0.0.1:8215:8000"]
-  # Optional SQL browser for the four independent PostgreSQL Event Stores.
+  # SQL browser for the four independent PostgreSQL Event Stores.
   # Database inspection UI, included in normal startup.
   adminer:
     image: adminer:4
@@ -200,6 +198,17 @@ services:
       saga-db:
         condition: service_healthy
     ports: ["127.0.0.1:8184:8080"]
+
+  # MongoDB read-model inspection UI, included in normal startup.
+  mongo-express:
+    image: mongo-express:1.0.2
+    depends_on:
+      history-db:
+        condition: service_healthy
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://history-db:27017/
+      ME_CONFIG_BASICAUTH: "false"
+    ports: ["127.0.0.1:8187:8081"]
 
   demo:
     build: .

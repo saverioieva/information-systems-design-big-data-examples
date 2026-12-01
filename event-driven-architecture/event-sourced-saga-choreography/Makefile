@@ -1,10 +1,6 @@
-.PHONY: up down reset logs adminer test demo-happy demo-compensation demo-duplicate demo-recovery inspect inspect-order inspect-accounting inspect-kitchen
+.PHONY: up down reset logs test demo-happy demo-compensation demo-duplicate demo-recovery inspect inspect-order inspect-accounting inspect-kitchen
 up:
 	docker compose up -d --build --wait order accounting kitchen adminer
-
-adminer:
-	docker compose up -d adminer
-	@echo "Adminer: http://localhost:8185 (PostgreSQL; server order-db/accounting-db/kitchen-db; database events; demo/demo)"
 
 down:
 	docker compose down

@@ -38,7 +38,7 @@ make up
 docker compose ps
 ```
 
-Both service instances, both databases and both database GUIs start automatically. No separate `docker compose up -d adminer` or Mongo Express command is needed. The test and optional demo containers have Compose profiles and do not start during a normal `docker compose up -d`.
+Both service instances, both databases and both database GUIs start automatically. No separate GUI startup command is needed. The test and optional demo containers have Compose profiles and do not start during a normal `docker compose up -d`.
 
 | Interface | URL | Purpose |
 |---|---|---|

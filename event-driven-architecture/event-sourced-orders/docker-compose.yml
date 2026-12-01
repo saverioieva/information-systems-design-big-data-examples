@@ -79,7 +79,7 @@ services:
         condition: service_healthy
     environment:
       ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
-      ME_CONFIG_BASICAUTH_ENABLED: "false"
+      ME_CONFIG_BASICAUTH: "false"
     ports: ["127.0.0.1:8186:8081"]
   idempotency-demo:
     profiles: ["demo"]

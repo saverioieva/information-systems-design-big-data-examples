@@ -69,13 +69,12 @@ make down
 
 | Command | What it does | Expected result |
 |---|---|---|
-| `make up` | Builds and starts Order, Accounting, Kitchen, PostgreSQL instances and RabbitMQ; waits for HTTP health checks. | Three services respond, with RabbitMQ queues declared. |
+| `make up` | Builds and starts Order, Accounting, Kitchen, PostgreSQL instances, RabbitMQ and Adminer; waits for health checks. | Three services respond, with RabbitMQ queues declared and Adminer available at **http://localhost:8185**. |
 | `make demo-happy` | Creates an order, waits for event-driven transitions, prints the events in **all three** databases. | Order **APPROVED**, Accounting **AUTHORIZED**, Kitchen **ACCEPTED**. |
 | `make demo-compensation` | Creates a **new** order with `reject_kitchen=true`; Kitchen rejects it. | `TicketRejected` → `AuthorizationVoided` → `OrderCancelled`; final states **CANCELLED / VOIDED / REJECTED**. |
 | `make demo-duplicate` | Runs a happy case, re-publishes the exact same `OrderCreated` integration notification (same `message_id`), then re-reads Accounting's events. | Accounting's event count does **not** increase; the Inbox already contains that ID. |
 | `make demo-recovery` | Stops Kitchen, creates a new Order, then restarts Kitchen and waits for completion. | The durable RabbitMQ queue retains the event; the flow finishes **APPROVED** after restart. |
 | `make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` | Run SQL against **each service's own** PostgreSQL `events` table. | See different event types and independent Aggregate versions. |
-| `make adminer` | Starts Adminer again if it was stopped (normally unnecessary). | Browser SQL UI at **http://localhost:8185**. |
 | `make test` | Runs tests for both outcomes, duplicates, replay and handler boundaries (inside a container). | Green test report; no external broker needed for test logic. |
 | `make reset` | Removes the stack and **all** its PostgreSQL/RabbitMQ volumes. | **Destroys the lab data.** |
 

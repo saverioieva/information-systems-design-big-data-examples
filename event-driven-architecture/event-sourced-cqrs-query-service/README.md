@@ -100,13 +100,19 @@ GET /order-history/{order_id}           # projected business-event timeline
 
 Use **Kafbat Kafka UI** at **<http://localhost:8087>** to inspect `orders.integration`, its three partitions, keyed records, the `order-history-view` group and lag. RabbitMQ Management remains at **<http://localhost:15683>** (`lab` / `lab`). The four source services' Swagger ports are `8211` (Order), `8212` (Accounting), `8213` (Kitchen), and `8214` (Orchestrator).
 
-Inspect the MongoDB projection with:
+### Web interfaces
 
-```bash
-make inspect-query
-```
+The database and messaging inspection UIs start automatically with `make up`. No additional Compose commands are required.
 
-For MongoDB Compass, connect to `mongodb://localhost:27019/`, database `order_history`, collection `order_history` (local development only, no authentication).
+| Interface | URL | What to inspect |
+|---|---|---|
+| Order History Swagger UI | <http://localhost:8215/docs> | Live composition, CQRS query and event timeline |
+| Adminer | <http://localhost:8184> | Four authoritative PostgreSQL Event Stores (`demo` / `demo`, database `events`) |
+| Mongo Express | <http://localhost:8187> | Derived MongoDB read model (`order_history.order_history`), no web login |
+| Kafka UI | <http://localhost:8087> | Integration Events, partitions and consumer offsets |
+| RabbitMQ Management | <http://localhost:15683> | Saga commands/replies and integration routes (`lab` / `lab`) |
+
+See the guided inspection below for the database and collection names and how to compare the same Order ID across the interfaces. All exposed ports are bound to localhost.
 
 ## Guided demo: what to see in each system
 
@@ -137,7 +143,24 @@ SELECT message_id, processed_at FROM inbox ORDER BY processed_at DESC LIMIT 20;
 SELECT outbox_id, routing_key, published_at FROM outbox ORDER BY outbox_id DESC LIMIT 30;
 ```
 
-The query service's database is **MongoDB, not PostgreSQL**, so **Adminer cannot browse the Order History projection**. Use `make inspect-query` or MongoDB Compass with connection `mongodb://localhost:27019/`, database `order_history`, collection `order_history`. The `timeline` is derived from **Integration Events**, not a direct copy of the domain-event tables. In Kafbat UI use <http://localhost:8087> for Kafka, and RabbitMQ Management at <http://localhost:15683> with `lab`/`lab` for the Saga command/reply routes.
+### Browse the CQRS read model using Mongo Express
+
+Mongo Express starts automatically with `make up` and connects to the `history-db` service on the internal Compose network. It is not another database: it is a web interface for inspecting the existing MongoDB read model.
+
+1. Run `make demo-comparison` and copy the `order_id` from the returned query result. This command waits for the projection to catch up.
+2. Open **<http://localhost:8187>**. No username or password is required for this local teaching GUI.
+3. Select database **`order_history`**, then collection **`order_history`**. If the collection is empty, create an order through the demo and refresh the page.
+4. Open the document whose `_id` matches the Order ID from step 1 (a string, not an ObjectId). Inspect its JSON fields:
+   - `order_status`, `payment_status`, `kitchen_status`, `total`: materialized query state from multiple source services.
+   - `source_versions`: independent checkpoints of the source aggregate streams, not Kafka offsets.
+   - `timeline`: projected business Integration Events, not a direct copy of the source domain-event tables.
+   - `processed_message_ids`: deduplication information used by the projection.
+5. Open [Order History Swagger UI](http://localhost:8215/docs). Execute `GET /find-order/{order_id}/cqrs` and `GET /order-history/{order_id}` using that same ID. Compare the returned state and timeline with the MongoDB document.
+6. Run `make demo-outage` to compare live composition and the stored read model when Kitchen is temporarily unavailable. The CQRS result reflects the last projected state, not a guarantee of current source state.
+
+Use Mongo Express for inspection only: editing or deleting documents manually bypasses projection logic. Adminer cannot browse MongoDB. As CLI and desktop alternatives, use `make inspect-query` or MongoDB Compass with connection `mongodb://localhost:27019/`, database `order_history`, collection `order_history`.
+
+The GUI has authentication disabled and is exposed only on `127.0.0.1`; this configuration is for local experimentation, not production.
 
 **Practical comparison:** Adminer answers "what did the authoritative service persist?"; Kafka UI answers "which integration records were published and what has the consumer read?"; MongoDB answers "what is the external query service currently able to return?". These are **three different storage/processing boundaries**.
 
