@@ -15,8 +15,8 @@ class OrderService:
     def get_order_version(self, order_id, version):
         return self.store.get_order_version(order_id, version)
 
-    def add_item_to_order(self, order_id, menu_item_id, name, price, quantity, expected_version=None):
-        self.store.add_item_to_order(order_id, menu_item_id, name, price, quantity, expected_version)
+    def add_item_to_order(self, order_id, menu_item_id, name, price, quantity, expected_version=None, message_id=None):
+        self.store.add_item_to_order(order_id, menu_item_id, name, price, quantity, expected_version, message_id)
         return self.store.get_order(order_id)
 
     def approve_order(self, order_id, expected_version=None):

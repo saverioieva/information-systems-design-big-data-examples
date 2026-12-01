@@ -87,35 +87,29 @@ class OrderApplication(Application):
         return order.id
 
     def add_item_to_order(
-        self,
-        order_id: UUID,
-        menu_item_id: str,
-        name: str,
-        price: float,
-        quantity: int,
-        expected_version: Optional[int] = None,
+        self, order_id: UUID, menu_item_id: str, name: str, price: float,
+        quantity: int, expected_version: Optional[int] = None,
+        message_id: Optional[str] = None,
     ) -> None:
         order: Order = self.repository.get(order_id)
-
+        args = (menu_item_id, name, price, quantity)
+        # A retry of an accepted command is a no-op, even with its old version.
+        if message_id is not None and order.has_item_message(message_id, *args):
+            return
         if expected_version is not None and order.version != expected_version:
             raise ConcurrencyError(
                 f"Version mismatch: expected {expected_version}, found {order.version}"
             )
-
-        order.add_item_to_order(
-            menu_item_id=menu_item_id,
-            name=name,
-            price=price,
-            quantity=quantity,
-            event_schema_version=Order.EVENT_SCHEMA_VERSION,
-        )
-
+        if message_id is None:
+            order.add_item_to_order(*args, event_schema_version=Order.EVENT_SCHEMA_VERSION)
+        else:
+            order.add_item_from_message(message_id, *args)
         try:
             self.save(order)
         except IntegrityError as e:
-            # DB-level optimistic locking (unique constraint on originator_id + version).
+            if message_id is not None and self.repository.get(order_id).has_item_message(message_id, *args):
+                return
             raise ConcurrencyError("Optimistic locking failed") from e
-
         if self._order_head_projector is not None:
             self._order_head_projector.project_order(order)
 

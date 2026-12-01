@@ -109,11 +109,7 @@ The scripts in [`scripts/demo.py`](scripts/demo.py) are **automated scenarios**,
 
 ### Inspect each PostgreSQL Event Store with Adminer
 
-An optional Adminer service is now included for SQL exploration. It is **not** started by `make up`; start it when you need the database UI:
-
-```bash
-make adminer
-```
+Adminer starts automatically with `make up` for SQL exploration.
 
 Open **<http://localhost:8183>** and choose **PostgreSQL**. Use **Username:** `demo`, **Password:** `demo`, **Database:** `events`. Change the **Server** field to select the database you want:
 
@@ -229,7 +225,7 @@ PASS: Saga completed and duplicate/out-of-step replies did not advance it twice
 
 ### Explore the actual persisted data in Adminer
 
-Run `make adminer`, open **<http://localhost:8183>**, choose **PostgreSQL**, Server **`accounting-db`**, Database **`events`**, User/Password **`demo` / `demo`**. In the **SQL command** screen, replace `<ORDER_ID>` with the Order ID printed by the demo:
+With the stack running, open **<http://localhost:8183>**, choose **PostgreSQL**, Server **`accounting-db`**, Database **`events`**, User/Password **`demo` / `demo`**. In the **SQL command** screen, replace `<ORDER_ID>` with the Order ID printed by the demo:
 
 ```sql
 -- The authoritative Accounting stream: ONE business event and TWO reply intents.

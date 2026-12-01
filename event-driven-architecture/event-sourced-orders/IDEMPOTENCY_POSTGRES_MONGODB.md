@@ -1,6 +1,6 @@
 # Idempotent processing in an Event-Sourced system: PostgreSQL vs MongoDB
 
-This is a **standalone teaching scenario inside Example 02**, not an extension of the `eventsourcing` library's `orderapplication_events` table. Its intentionally tiny event model (`OrderCreated`, `OrderApproved`) makes it possible to compare the *same* redelivery scenario with two persistence mechanisms. Event Sourcing and message delivery are separate concepts.
+This is an **optional storage-level comparison** following the main [Event-Sourced Orders exercise](README.md#5-idempotency-on-the-same-order-service), which now supports idempotent commands on both real Order Service instances. Run the main exercise first. This supplementary example isolates the textbook difference between a separate SQL Inbox table and a bounded MongoDB document with embedded message IDs. It uses its own `demo_*` tables/collection, not the authoritative Order Service streams. Its tiny event model (`OrderCreated`, `OrderApproved`) is intentionally different from the main aggregate.
 
 The demo uses the same **domain** message contract (`app/domain/idempotency.py`) and **application** handler (`app/application/idempotency_service.py`) with one **port** (`app/ports/message_inbox.py`). Only the outbound adapter changes.
 
@@ -58,9 +58,9 @@ An atomic conditional update checks `processedMessageIds != m1` and **in the sam
 ## Run the comparison
 
 ```bash
-make idempotency-postgres
-make idempotency-mongo
-# or make idempotency-all
+make up                 # starts both databases and their browser interfaces
+make idempotency-all    # runs the comparison against both databases
+# Or run make idempotency-postgres / make idempotency-mongo separately.
 ```
 
 For each backend, the output proves:
@@ -73,5 +73,63 @@ For each backend, the output proves:
 | Duplicate `OrderApproved` | `m2` | 2 | ignored |
 
 The IDs are generated anew for each run. The output still displays the event list and reconstructed `APPROVED` state.
+
+## Inspect the stored data
+
+### MongoDB in Mongo Express
+
+1. Open <http://localhost:8186>. Mongo Express starts with `make up` or `make idempotency-mongo`; no additional Compose command is required.
+2. Run `make idempotency-mongo` if you have not run the MongoDB demo yet. Refresh the browser: MongoDB creates the database and collection on the first write.
+3. Open the `orders_es_demo` database, then the `demo_order_streams` collection.
+4. Select the document whose `processedMessageIds` contains the IDs printed by the latest MongoDB run. Each run generates a new `class-...` order ID and new message IDs.
+5. Expand or inspect the two arrays in the document (do not edit the data).
+
+Example document (IDs abbreviated for readability; the actual message IDs are UUIDs):
+
+```json
+{
+  "_id": "class-1234567890",
+  "events": [
+    {"eventType": "OrderCreated", "messageId": "m1"},
+    {"eventType": "OrderApproved", "messageId": "m2"}
+  ],
+  "processedMessageIds": ["m1", "m2"]
+}
+```
+
+Compare this document with the console output: the four deliveries resulted in two stored events and two processed message IDs. The replayed state is `APPROVED`. The document does not persist the replayed state or a separate version field; the demo computes the state from the ordered events and derives their versions from their positions in the array.
+
+**Why this matters:** the conditional `$push` and `$addToSet` operations update the same document atomically. The duplicate delivery does not append another event. Mongo Express is only a visualization tool; the atomicity guarantee comes from MongoDB, not the GUI.
+
+Alternatively, inspect the collection using the MongoDB shell:
+
+```bash
+docker compose exec mongo mongosh
+```
+
+```javascript
+use orders_es_demo
+show collections
+db.demo_order_streams.find().pretty()
+// Replace the placeholder with a message ID printed by the demo:
+db.demo_order_streams.findOne({processedMessageIds: "<message-id>"})
+```
+
+### PostgreSQL in Adminer
+
+Open <http://localhost:8182>, select PostgreSQL and connect with server `db`, database `orders_es`, username/password `eventsourcing`. If necessary run `make up` and `make idempotency-postgres` first. In **SQL command**, execute:
+
+```sql
+SELECT * FROM demo_processed_messages;
+SELECT * FROM demo_order_events ORDER BY order_id, version;
+```
+
+Match the message IDs printed by the PostgreSQL run to the rows in these two tables. For a single order there are two markers and two event rows. The PostgreSQL and MongoDB runs generate independent identifiers; compare the number and meaning of the stored events, not equality of the IDs.
+
+### Cleanup
+
+Use `make down` to stop the stack, including both GUIs. The named database volumes survive this command. Use `make reset` only when you want to delete both databases' stored demo data.
+
+Mongo Express has authentication disabled and is exposed only on `127.0.0.1:8186`. It is intended for local teaching, not production or public access.
 
 **This is not an exactly-once message-delivery guarantee.** It is idempotent local processing under at-least-once delivery, with a documented storage atomicity boundary.

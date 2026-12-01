@@ -83,9 +83,16 @@ services:
       kitchen-db: {condition: service_healthy}
     ports: ["8233:8000"]
   # Optional SQL browser for the three independent PostgreSQL Event Stores.
-  # Not launched by `make up`; start explicitly with `make adminer`.
+  # Database inspection UI, included in normal startup.
   adminer:
     image: adminer:4
+    depends_on:
+      order-db:
+        condition: service_healthy
+      accounting-db:
+        condition: service_healthy
+      kitchen-db:
+        condition: service_healthy
     ports: ["127.0.0.1:8185:8080"]
 
   demo:

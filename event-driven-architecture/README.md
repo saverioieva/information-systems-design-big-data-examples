@@ -13,12 +13,12 @@ The **DDD Aggregates and Domain Events** example remains in [Chapter 4 - Microse
 | 1 | [`kafka-fundamentals/`](kafka-fundamentals/) | Topics, three partitions, keys, consumer groups, offsets and replay | **CDC with PostgreSQL, Debezium and Kafka** (slide 5); Kafka concepts from Chapter 3 |
 | 2 | [`cdc-debezium-rabbitmq/`](cdc-debezium-rabbitmq/) | PostgreSQL WAL, Debezium raw CDC vs Outbox Integration Events, Kafka-to-RabbitMQ bridge, SQLite Audit Inbox and DLQ | **CDC with PostgreSQL, Debezium and Kafka** (slide 5) |
 | 3 | [`aggregate-only/`](aggregate-only/) | `Order` invariants, PostgreSQL current-state storage and atomic optimistic version check | **The Trouble with Traditional Persistence** (slide 8) |
-| 4 | [`event-sourced-orders/`](event-sourced-orders/) | One Order Service, Python `eventsourcing` library, snapshots, history replay and version checks | **Aggregate-Only vs Event-Sourced Order** (slide 23) |
+| 4 | [`event-sourced-orders/`](event-sourced-orders/) | One Order Service with interchangeable PostgreSQL and MongoDB Event Store adapters, snapshots, history replay, version checks and idempotent commands | **Aggregate-Only vs Event-Sourced Order** (slide 23) |
 | 5 | [`event-sourced-saga-choreography/`](event-sourced-saga-choreography/) | Saga **Choreography**, no orchestrator: participants react to Integration Events; local PostgreSQL Event Stores, Inbox/Outbox, compensation | **Event Sourcing with Choreography** (slide 25) |
 | 6 | [`event-sourced-saga-orchestration/`](event-sourced-saga-orchestration/) | Event-sourced Saga **Orchestrator and participants**, four PostgreSQL databases, atomic Outbox/Inbox; optional `SagaReplyRequestedEvent` publisher demo | **Sagas and Event Sourcing** (slides 26–30) |
 | 7 | [`event-sourced-cqrs-query-service/`](event-sourced-cqrs-query-service/) | External **Order History Service**; `findOrder` via API Composition versus CQRS, **MongoDB read model + Kafka streaming** | **CQRS and Query-Only Services** (slides 31–43) |
 
-**Additional example within the Event-Sourced Orders lab:** [`PostgreSQL vs MongoDB Idempotency`](event-sourced-orders/IDEMPOTENCY_POSTGRES_MONGODB.md). It complements **Idempotent Message Processing** (slide 19) and runs as part of the Event-Sourced Orders lab.
+**Optional storage-level comparison after the integrated idempotency exercise:** [`PostgreSQL vs MongoDB Idempotency`](event-sourced-orders/IDEMPOTENCY_POSTGRES_MONGODB.md). It complements **Idempotent Message Processing** (slide 19) and runs as part of the Event-Sourced Orders lab.
 
 The labs run as **separate Docker Compose stacks**. The CDC example includes its own Kafka instance and does not depend on Kafka Fundamentals. Run one stack at a time to simplify resource use. The Kafka Fundamentals, CDC and Order History stacks each include **Kafbat UI** for inspecting topics, partitions, messages and consumer groups. The UIs are bound to localhost: **<http://localhost:8085>** (Kafka Fundamentals), **<http://localhost:8086>** (CDC), and **<http://localhost:8087>** (Order History CQRS).
 
@@ -30,15 +30,15 @@ All commands below run **inside the corresponding example directory**. Read each
 |---|---|---|---|
 | [Kafka Fundamentals](kafka-fundamentals/) | `make up`, `make produce`, `make consume` | [Kafka UI :8085](http://localhost:8085) | Kafka topics, partitions, offsets; **no Adminer** |
 | [CDC / Debezium](cdc-debezium-rabbitmq/) | `make up`, `make register`, `make create` | [Adminer :8084](http://localhost:8084), [Kafka UI :8086](http://localhost:8086), [RabbitMQ :15675](http://localhost:15675) | PostgreSQL tables `orders` and `outbox_events`, then Audit SQLite using `make audit` |
-| [Aggregate-Only](aggregate-only/) | `make up`, `make demo` | Swagger [ :8101/docs](http://localhost:8101/docs); optional [Adminer :8181](http://localhost:8181) | Current-state `orders` and `order_line_items` |
-| [Event-Sourced Orders](event-sourced-orders/) | `make up`, `make demo` | Swagger [ :8102/docs](http://localhost:8102/docs); optional [Adminer :8182](http://localhost:8182) | `orderapplication_events`, `orderapplication_snapshots`, `order_head` |
-| [Event-Sourced Choreography](event-sourced-saga-choreography/) | `make up`, `make demo-happy` | [RabbitMQ :15685](http://localhost:15685); optional [Adminer :8185](http://localhost:8185) | Three PostgreSQL Event Stores; Integration Events, Inbox/Outbox, compensation; **no orchestrator** |
-| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` (then `make demo-reply-pseudo-event` for slide 28) | [RabbitMQ :15683](http://localhost:15683); optional [Adminer :8183](http://localhost:8183) | Four independent PostgreSQL Event Stores (`events`, `aggregate_heads`, `inbox`, `outbox`) |
-| [Saga + CQRS Order History](event-sourced-cqrs-query-service/) | `make up`, `make demo-comparison` | [Kafka UI :8087](http://localhost:8087); optional [Adminer :8184](http://localhost:8184) | Four source PostgreSQL stores via Adminer; **MongoDB** via `make inspect-query` / Compass |
+| [Aggregate-Only](aggregate-only/) | `make up`, `make demo` | Swagger [ :8101/docs](http://localhost:8101/docs); [Adminer :8181](http://localhost:8181) | Current-state `orders` and `order_line_items` |
+| [Event-Sourced Orders](event-sourced-orders/) | `make up`, `make demo` | Swagger PostgreSQL [ :8102/docs](http://localhost:8102/docs), MongoDB [ :8103/docs](http://localhost:8103/docs); [Adminer :8182](http://localhost:8182); [Mongo Express :8186](http://localhost:8186) | PostgreSQL `orderapplication_events`, `orderapplication_snapshots`, `order_head`; MongoDB `orders_es.order_streams` |
+| [Event-Sourced Choreography](event-sourced-saga-choreography/) | `make up`, `make demo-happy` | [RabbitMQ :15685](http://localhost:15685); [Adminer :8185](http://localhost:8185) | Three PostgreSQL Event Stores; Integration Events, Inbox/Outbox, compensation; **no orchestrator** |
+| [Event-Sourced Saga](event-sourced-saga-orchestration/) | `make up`, `make demo-happy` (then `make demo-reply-pseudo-event` for slide 28) | [RabbitMQ :15683](http://localhost:15683); [Adminer :8183](http://localhost:8183) | Four independent PostgreSQL Event Stores (`events`, `aggregate_heads`, `inbox`, `outbox`) |
+| [Saga + CQRS Order History](event-sourced-cqrs-query-service/) | `make up`, `make demo-comparison` | [Kafka UI :8087](http://localhost:8087); [Adminer :8184](http://localhost:8184) | Four source PostgreSQL stores via Adminer; **MongoDB** via `make inspect-query` / Compass |
 
-**Adminer launch:** the Aggregate-Only and Event-Sourced Orders examples use `docker compose up -d adminer` after `make up`; the Choreography, Saga and CQRS examples provide **`make adminer`**. CDC starts Adminer with `make up`. Inside the Adminer login screen, use the **Compose database service name** (`db`, `postgres`, `order-db`, etc.) as Server, **not `localhost`**. Adminer does **not** browse MongoDB.
+**Adminer launch:** `make up` starts Adminer automatically in all six labs that use PostgreSQL. Kafka Fundamentals has no relational database and does not include Adminer. In the Adminer login screen, use the **Compose database service name** (`db`, `postgres`, `order-db`, etc.) as Server, **not `localhost`**. Adminer does **not** browse MongoDB. In Lab 4, `make up` also starts Mongo Express at <http://localhost:8186>; create an order via the MongoDB-backed Swagger UI on port 8103 to populate `orders_es.order_streams`.
 
-**Event Sourcing library choice:** [`event-sourced-orders/`](event-sourced-orders/) uses Python **`eventsourcing` 9.x**, whose `Aggregate` and `@event` decorator encapsulate the concepts taught as `process()` and `apply()`. The Choreography/Saga/CQRS labs instead use a **small explicit PostgreSQL Event Store with `psycopg`** so that participants' `process(command)` and `apply(event)`, per-service Inbox/Outbox and Saga coordination can be inspected directly in code. The different implementations are intentional; neither framework is a prerequisite for the other.
+**Event Sourcing library choice:** [`event-sourced-orders/`](event-sourced-orders/) uses Python **`eventsourcing` 9.x**, whose `Aggregate` and `@event` decorator encapsulate the concepts taught as `process()` and `apply()`. Both adapters reuse the domain and mapper; PostgreSQL uses the library persistence module, while MongoDB uses a custom bounded single-document Event Store. The Choreography/Saga/CQRS labs instead use a **small explicit PostgreSQL Event Store with `psycopg`** so that participants' `process(command)` and `apply(event)`, per-service Inbox/Outbox and Saga coordination can be inspected directly in code. The different implementations are intentional; neither framework is a prerequisite for the other.
 
 ## How the examples fit together
 
@@ -46,7 +46,7 @@ All commands below run **inside the corresponding example directory**. Read each
 
 **Lab 3: Traditional persistence.** The aggregate applies business rules while SQL tables retain the **latest current state**. A stale expected version fails with HTTP **409**, preventing lost updates.
 
-**Lab 4: Event-Sourced persistence.** Use the *same kind of Order operations*, but reconstruct state from events instead of loading current-state rows. The example includes snapshots, a historical read, an expected-version conflict, and a separate idempotency comparison using PostgreSQL and MongoDB.
+**Lab 4: Event-Sourced persistence.** Use the *same kind of Order operations*, but reconstruct state from events instead of loading current-state rows. Run the same API on PostgreSQL and MongoDB, compare snapshots, historical reads, expected-version conflicts and idempotent commands. An optional standalone comparison isolates the SQL Inbox and MongoDB embedded-marker patterns.
 
 **Lab 5: Event-Sourced Saga Choreography.** Three independent services—Order, Accounting and Kitchen—subscribe to integration events and trigger local commands on their own Event-Sourced Aggregates. No central Saga Orchestrator exists. `make demo-happy`, `make demo-compensation`, `make demo-duplicate` and `make demo-recovery` demonstrate distributed coordination, compensation, deduplication and durable queues.
 
@@ -102,7 +102,7 @@ flowchart TB
 
 The **Aggregate-Only** approach overwrites current state (with optimistic concurrency protection). The **Event-Sourced** approach appends accepted events and reconstructs the current state from their versioned history. The two demos enforce comparable business invariants; their storage models differ.
 
-The MongoDB example in lab 4 illustrates **atomic, single-document message deduplication**. PostgreSQL demonstrates a unique processed-message marker and event append in **one local SQL transaction**. Neither backend claims globally exactly-once message delivery.
+The main API in lab 4 stores message IDs with business events, and MongoDB also records embedded markers in the same conditional update. The optional storage-level exercise illustrates a unique SQL Inbox marker and event append in **one local SQL transaction**, versus a single-document MongoDB write. Neither backend claims globally exactly-once message delivery.
 
 ## Key architectural distinctions
 
@@ -112,7 +112,7 @@ The MongoDB example in lab 4 illustrates **atomic, single-document message dedup
 - **Outbox/Inbox versus Event Sourcing:** atomic Outbox recording and consumer deduplication improve messaging reliability. Event Sourcing instead makes **domain-event history** authoritative for the aggregate state.
 - **Expected-version checks versus idempotency:** version checks detect concurrent writes to an aggregate. Persistent message IDs suppress duplicate effects from repeated deliveries. These are distinct safeguards.
 - **Snapshots and projections:** snapshots optimize event replay; projections are derived query models, not replacements for the authoritative Event Store.
-- **NoSQL scope:** MongoDB appears in lab 4 for a bounded idempotency example, and in lab 7 as the **Order History read model**. It is **not** an authoritative Event Store in either case. The separate Kafka/CDC stack does not use MongoDB.
+- **NoSQL scope:** MongoDB is an authoritative bounded-document Event Store in lab 4, and a derived **Order History read model** in lab 7. These are different roles. The separate Kafka/CDC stack does not use MongoDB.
 
 ## Getting started
 
@@ -151,12 +151,11 @@ make create
 make raw COUNT=1
 make integration COUNT=1
 make audit
-make down
 ```
 
 Kafka UI: <http://localhost:8086>. Inspect both `cdc_orders.public.orders` and `orders.integration`, then open **Kafka Connect** to view connector status after registration.
 
-Then create a direct SQL change with `make db-update` (raw CDC only), and optionally the failure path with `make poison` and `make dlq`. `make register` waits for Kafka Connect and should report both tasks as `RUNNING`.
+Then create a direct SQL change with `make db-update` (raw CDC only), and optionally the failure path with `make poison` and `make dlq`. `make register` waits for Kafka Connect and should report both tasks as `RUNNING`. Follow the [step-by-step CDC walkthrough](cdc-debezium-rabbitmq/README.md#guided-walkthrough) for GUI inspection, the API approval comparison and cleanup. Run `make down` before starting the next lab.
 
 ### Lab 3 - Aggregate-Only Order Service
 
@@ -170,7 +169,7 @@ make down
 
 The script creates an Order, mutates current-state rows, attempts a stale expected-version write, and shows the resulting **409 Conflict**.
 
-### Lab 4 - Event-Sourced Orders and idempotency comparison
+### Lab 4 - Event-Sourced Orders: PostgreSQL vs MongoDB
 
 ```bash
 cd ../event-sourced-orders
@@ -178,12 +177,14 @@ make up
 make demo
 make inspect
 make inspect-snapshots
-make idempotency-postgres
-make idempotency-mongo
+make inspect-mongo
+make demo-idempotency
+# Optional textbook Inbox comparison:
+make idempotency-all
 make down
 ```
 
-The Event-Sourced demo shows historical version retrieval and an expected-version conflict. The *separate* Inbox demonstrations deliver two message IDs twice each, verifying that only two business effects persist.
+Run the same commands in [PostgreSQL Swagger](http://localhost:8102/docs) and [MongoDB Swagger](http://localhost:8103/docs), and inspect the corresponding authoritative event streams in [Adminer](http://localhost:8182) and [Mongo Express](http://localhost:8186). The [guided lab README](event-sourced-orders/README.md) walks through creation, appends, replay, snapshots, version conflicts and repeated message IDs. The two instances have independent data and UUIDs. The optional [Inbox exercise](event-sourced-orders/IDEMPOTENCY_POSTGRES_MONGODB.md) uses separate demo data to focus on atomicity boundaries.
 
 ### Lab 5 - Event-Sourced Saga Choreography
 
@@ -193,7 +194,6 @@ make up
 make demo-happy
 make demo-compensation
 make demo-duplicate
-make adminer
 make down
 ```
 
@@ -241,7 +241,7 @@ The **Order History Service** is externally available at <http://localhost:8215/
 | Kafka Fundamentals | `app/domain/`, `app/application/` | `app/ports/event_bus.py`, `app/adapters/outbound/kafka_producer.py` | `app/main.py` CLI |
 | CDC / Debezium | `app/domain/`, `app/application/`, `bridge/application/` | `app/ports/storage.py`, `app/adapters/outbound/postgres_store.py`, bridge publisher port and RabbitMQ adapter | FastAPI plus Kafka bridge and Audit consumer |
 | Aggregate-Only | `app/domain/`, `app/application/` | Repository / Unit of Work ports and SQLAlchemy adapters | FastAPI adapter in `app/adapters/inbound/` |
-| Event-Sourced Orders | `app/domain/`, `app/application/` | `OrderStore` and MessageInbox ports; Event Store, PostgreSQL Inbox and MongoDB Inbox adapters | FastAPI adapter and standalone idempotency demo |
+| Event-Sourced Orders | `app/domain/`, `app/application/` | `OrderStore` with framework/PostgreSQL and custom MongoDB adapters; optional MessageInbox port | Same FastAPI adapter for both backends; integrated and supplementary idempotency exercises |
 | Saga Choreography | `lab/domain.py`, `lab/application.py`, `lab/choreography_handlers.py` | Explicit Event Store with Inbox/Outbox in `lab/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
 | Saga Orchestration | `lab/domain.py`, `lab/application.py`, `lab/saga_handlers.py`, `lab/orchestration.py` | Four independent Event Stores with Inbox/Outbox | FastAPI, Saga commands and reply consumers |
 | CQRS Order History | Orchestrated write side plus projection logic in `lab/projection_rules.py` | Kafka bridge and MongoDB read model | Comparison and History HTTP query APIs |

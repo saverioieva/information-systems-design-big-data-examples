@@ -6,27 +6,23 @@ Standalone teaching labs for the **External API Patterns** lecture. Every lab ha
 
 | Lab | Core question | Lecture sections |
 | --- | --- | --- |
-| [api-gateway-bff](api-gateway-bff/) | What changes when clients use request routing, API Composition and separate mobile/browser BFFs? | API Gateway, BFF, failure handling (slides 2-17) |
-| [graphql-gateway](graphql-gateway/) | How do Strawberry (code-first) and Ariadne (schema-first) expose the same GraphQL graph with different resolver implementations? | GraphQL, nested resolvers, mutations (slides 18-37) |
+| [api-gateway-bff](api-gateway-bff/) | What changes when clients use request routing, API Composition and separate mobile/browser BFFs? | API Gateway, BFF, failure handling |
+| [graphql-gateway](graphql-gateway/) | How do Strawberry (code-first) and Ariadne (schema-first) expose the same order graph using different schema and resolver implementations? | GraphQL, schemas, nested resolvers, queries and mutations |
 
 ## Suggested teaching sequence
 
 1. In `api-gateway-bff`, run `make up && make demo`; compare direct backend calls, API Composition and the two BFF response shapes.
 2. Run `make demo-failure` to observe a Kitchen outage: the mobile BFF avoids a dependency that browser composition needs.
 3. Stop that stack with `make down` (or leave it running: host ports differ).
-4. In `graphql-gateway`, run `make up && make demo`; compare code-first and schema-first responses to identical queries.
-5. Edit a GraphQL selection set to ask for fewer nested fields, then inspect the resolver source code.
-6. Create an Order with `createOrder` and explain why the Kitchen field is initially `null`.
+4. In `graphql-gateway`, run `make up` and `make ps`. Open the [Strawberry GraphQL IDE](http://localhost:9006/graphql) and [Ariadne GraphQL IDE](http://localhost:9106/graphql). Follow the lab README to explore the schema, execute queries, use variables and observe backend calls.
+5. Compare code-first and schema-first resolver implementations, then run `make demo` to check the shared operations.
+6. Execute `createOrder` in one IDE, query the returned ID in the other, and explain why the kitchen, delivery and payment fields are `null`.
 
 ## Connection to Chapter 5
 
 The Chapter 5 [Event-Sourced CQRS Query Service](../event-driven-architecture/event-sourced-cqrs-query-service/) compares **HTTP API Composition** with a **separately maintained MongoDB read projection**. Chapter 6's gateways use API Composition at **request time**; they are not CQRS materialized views.
 
 Similarly, a **GraphQL gateway** can aggregate responses using live resolvers or read from a CQRS projection, depending on the system design. **GraphQL does not require Event Sourcing, Kafka or a Saga.**
-
-## Source of the examples
-
-The `graphql.zip` supplied from a previous academic year contained duplicate single-gateway projects and a combined dual-gateway example. The combined example was used as the basis for `graphql-gateway`; its four small backend services were also reused for `api-gateway-bff`. Redundant copies were not retained.
 
 ## Getting started
 

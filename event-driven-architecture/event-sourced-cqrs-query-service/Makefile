@@ -1,7 +1,7 @@
 .PHONY: adminer up down reset logs test demo-happy demo-compensation demo-recovery demo-comparison demo-outage demo-catchup rebuild-projection inspect inspect-order inspect-accounting inspect-kitchen inspect-saga inspect-query kafka-info kafka-groups kafka-ui
 
 up:
-	docker compose up -d --build --wait order accounting kitchen orchestrator history stream-bridge kafka-ui
+	docker compose up -d --build --wait order accounting kitchen orchestrator history stream-bridge kafka-ui adminer
 
 adminer:
 	docker compose up -d adminer

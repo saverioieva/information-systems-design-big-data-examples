@@ -25,6 +25,7 @@ class AddItemToOrderRequest(BaseModel):
     price: Decimal = Field(gt=0)
     quantity: int = Field(gt=0)
     expected_version: Optional[int] = None
+    message_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
 
 class VersionedCommandRequest(BaseModel):

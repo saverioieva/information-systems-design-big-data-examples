@@ -78,7 +78,7 @@ make demo
 make inspect
 ```
 
-API documentation: http://localhost:8101/docs; PostgreSQL: `localhost:55431`; optional Adminer: http://localhost:8181 (server `db`, database/user/password `ftgo`).
+API documentation: http://localhost:8101/docs; PostgreSQL: `localhost:55431`; Adminer (started by `make up`): http://localhost:8181 (server `db`, database/user/password `ftgo`).
 
 `make demo` automatically creates an order, adds an item, attempts an update with a stale version (expected **409**), then approves the current version. Each operation prints the resulting response; no user prompts are needed.
 
@@ -97,12 +97,7 @@ The ID is generated anew on each execution. Use the ID printed under step 1 to l
 
 ### Inspect PostgreSQL using Adminer (click by click)
 
-`make up` starts **`db` and `app` only**, so start the optional SQL UI separately:
-
-```bash
-make up
-docker compose up -d adminer
-```
+`make up` starts the database, application and Adminer automatically. No separate UI startup is needed.
 
 1. Open **<http://localhost:8181>**; select **PostgreSQL** as the system.
 2. Log in with **Server:** `db`, **Username:** `ftgo`, **Password:** `ftgo`, **Database:** `ftgo`. The server is `db`, **not** `localhost`: Adminer runs inside the Compose network.

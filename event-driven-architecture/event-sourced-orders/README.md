@@ -1,283 +1,302 @@
-# Example 02 — Event-Sourced Orders
+# Example 02 — Event-Sourced Orders (PostgreSQL and MongoDB)
 
-A runnable **FastAPI + PostgreSQL** Event-Sourced Order service with a **Hexagonal (Ports & Adapters) application layer**. The authoritative order state is reconstructed from a **versioned append-only event stream**, optionally accelerated by snapshots. The demo also shows expected-version conflicts, a derived SQL projection, and a **separate PostgreSQL vs MongoDB idempotent-processing example**.
+This lab implements **one Order Service, one domain model and two interchangeable Event Store adapters**. Run the same REST operations against PostgreSQL and MongoDB and observe how the same business events are persisted, replayed and protected against concurrent writes. Both databases are authoritative Event Stores for their own service instance; neither replicates the other.
 
-This is the second persistence comparison laboratory in [Chapter 5 - Event-Driven Architecture](../README.md). Pair it with [Aggregate-Only](../aggregate-only/) to contrast **updating current-state rows** with **appending events**. The MongoDB adapter is *not* a complete MongoDB Event Store.
+This is the second persistence laboratory in [Chapter 5 — Event-Driven Architecture](../README.md). First run [Aggregate-Only](../aggregate-only/) to see current-state persistence; then compare it with append-only event streams here.
 
-## What to learn
-
-- Reconstruct an `Order` by **replaying versioned events** from an authoritative Event Store.
-- Show the equivalent `approve()` and `cancel()` business invariants used in the Aggregate-Only example.
-- Detect concurrent/stale commands using **expected aggregate version** checks.
-- Understand snapshots as **replay optimizations** and projections as **derived read models**.
-- Contrast **message deduplication** in PostgreSQL and MongoDB without confusing it with version checking.
-- Identify the Application and `OrderStore` port, framework adapter and infrastructure boundaries.
-
-## Architecture
-
+## 1. Architecture and learning objectives
 
 ```mermaid
-flowchart LR
-  Client[HTTP Client] --> API[Inbound: FastAPI adapter]
-  API --> Service[Application: OrderService]
-  Service --> Port[[Port: OrderStore]]
-  Port --> Adapter[Outbound: EventsourcingOrderStore]
-  Adapter --> App[eventsourcing OrderApplication]
-  App --> Order[Order Aggregate]
-  App --> Store[(PostgreSQL event store)]
-  Store -->|event replay| App
-  App -.-> Snapshot[(Snapshots)]
-  App -.->|separate write| Projection[(order_head read projection)]
+flowchart TD
+  Client[Swagger UI / HTTP client] --> API[FastAPI HTTP adapter]
+  API --> Service[OrderService]
+  Service --> Port[OrderStore port]
+  Port --> PG[EventsourcingOrderStore]
+  Port --> MG[MongoOrderStore]
+  PG --> Framework[eventsourcing Application / repository]
+  Framework --> PGDB[(PostgreSQL)]
+  MG --> MGDB[(MongoDB)]
+  Framework --> Domain[Order aggregate and domain events]
+  MG --> Domain
 ```
 
-`app/main.py` wires the service to the event-store adapter. The event-store library is isolated in `adapters/outbound`, **except for its aggregate base class and event decorator used by `app/domain/models.py`** (a documented pragmatic framework dependency). The event store is authoritative; read projections are not updated atomically with event appends.
+- **Same business rules and HTTP contract**: create, add items, approve, cancel, read current or historical state.
+- **Event Sourcing**: events, not current-state rows, are the source of truth.
+- **Snapshots**: every two events, save a derived representation of the aggregate.
+- **Optimistic locking**: compare the expected version and protect the final append against concurrent writers.
+- **Idempotency**: optionally supply a message ID to the add-item operation; duplicate delivery does not repeat the business effect.
+- **Ports & Adapters**: change infrastructure without changing the domain, application service or inbound API.
 
-```mermaid
-flowchart LR
-  Delivery[Message delivery] --> Handler[Application: IdempotentEventConsumer]
-  Handler --> Inbox[[Port: MessageInboxEventStore]]
-  Inbox --> SQL[PostgreSQL Inbox + event append / one transaction]
-  Inbox --> MONGO[MongoDB Inbox + event append / one document]
-```
+The two containers are built from the **same Dockerfile and application code**. `app/main.py` selects the adapter through `ORDER_STORE_BACKEND` (`postgres` or `mongo`). PostgreSQL uses the real [`eventsourcing`](https://eventsourcing.readthedocs.io/) persistence module; MongoDB uses a small custom adapter that reuses the library's `Order`, events, mapper and snapshots. The domain depends on the library's `Aggregate` and `@event` decorator: this is an intentional teaching compromise, not a fully framework-independent domain.
 
-## Persistence tables (conceptual)
+## 2. Start the lab and open the GUIs
 
-```mermaid
-erDiagram
-    orderapplication_events {
-      uuid originator_id PK
-      int originator_version PK
-      string topic
-      bytes state
-    }
-    orderapplication_snapshots {
-      uuid originator_id
-      int originator_version
-      bytes state
-    }
-    order_head {
-      uuid order_id PK
-      int current_version
-      datetime updated_at
-    }
-```
-
-The events table is authoritative; snapshot rows and `order_head` are derived artifacts.
-
-## Sequence diagram: append, replay and stale-version conflict
-
-```mermaid
-sequenceDiagram
-  participant Client
-  participant App as OrderService / OrderStore adapter
-  participant Agg as Order Aggregate
-  participant Store as PostgreSQL Event Store
-  Client->>App: CreateOrder
-  App->>Agg: Order(...) / @event Created
-  App->>Store: Append event v1
-  Client->>App: AddItem(expected_version = 1)
-  App->>Store: Load events for the order
-  Store-->>App: Created v1
-  App->>Agg: Reconstruct aggregate, apply recorded event
-  App->>Agg: add_item_to_order() / @event ItemAdded
-  App->>Store: Append v2 (and optional snapshot)
-  Client->>App: GET /orders/{id}/versions/1
-  App->>Store: Replay up to v1
-  App-->>Client: Historical order (item absent)
-  Client->>App: Approve(expected_version = 1)
-  App-->>Client: 409 stale version (current is v2)
-```
-
-## Start and inspect
+Requirements: Docker with Compose v2 (including `--wait`), Make, Python 3 for the optional client scripts.
 
 ```bash
 make up
-make demo
-make inspect
-make inspect-snapshots
+docker compose ps
 ```
 
-API documentation: http://localhost:8102/docs. Postgres host port `55432`; Adminer http://localhost:8182 (server `db`, database `orders_es`, user/password `eventsourcing`).
+Both service instances, both databases and both database GUIs start automatically. No separate `docker compose up -d adminer` or Mongo Express command is needed. The test and optional demo containers have Compose profiles and do not start during a normal `docker compose up -d`.
 
-## First, understand the `eventsourcing` Python library
-
-This laboratory uses the real open-source **[`eventsourcing` Python package](https://eventsourcing.readthedocs.io/), version 9.x** (see `eventsourcing[postgres]>=9.3,<10` in [`requirements.txt`](requirements.txt)), with its PostgreSQL persistence module. It is **not** a custom Event Store implementation and it does **not** require Kafka or RabbitMQ. The library provides an Aggregate base class, the `@event` decorator, an application/repository abstraction, persistence of versioned event streams, concurrency checks, and snapshots.
-
-Follow this short code-reading path **before** running the demo:
-
-1. [`app/domain/models.py`](app/domain/models.py): `class Order(Aggregate)`, the `@event("Created")` constructor and `@event("ItemAdded")`, `@event("OrderApproved")` methods. These methods express state transitions and invariants.
-2. [`app/adapters/outbound/eventsourcing_application.py`](app/adapters/outbound/eventsourcing_application.py): `OrderApplication` loads with `self.repository.get(order_id)`, invokes the Aggregate method, then calls `self.save(order)` to append its new events. It also configures `snapshotting_intervals = {Order: 2}`.
-3. [`app/application/order_service.py`](app/application/order_service.py): the course-facing application service and `OrderStore` port; [`app/adapters/inbound/http_api.py`](app/adapters/inbound/http_api.py) exposes HTTP without requiring callers to know the library.
-4. [`app/adapters/outbound/order_head_projection.py`](app/adapters/outbound/order_head_projection.py): an extra derived `order_head` table, **not** the authoritative Event Store or the mechanism that provides event-stream optimistic locking.
-
-**Connection to the slides' `process()` / `apply()` model:** `OrderApplication` loads the state and handles the command; a decorated `Order` method validates and performs the transition; `@event` captures the corresponding event, and `self.save(order)` appends it. During replay the library applies recorded events to reconstruct an Order. There is **no separate handwritten `process()` / `apply()` switch in this example**; that explicit teaching implementation appears in the [Choreography Aggregate domain](../event-sourced-saga-choreography/lab/domain.py) and the [Orchestration Aggregate domain](../event-sourced-saga-orchestration/lab/domain.py).
-
-## Guided demo: compare commands, event rows, replay and snapshots
-
-```bash
-make up
-make demo
-make inspect
-make inspect-snapshots
-```
-
-[`scripts/demo.py`](scripts/demo.py) is **non-interactive**. It prints the full responses and the ID of a newly created order; its sequence is:
-
-| Demo step | What the command causes | Where to verify |
+| Interface | URL | Purpose |
 |---|---|---|
-| 1. Create | The `Created` event is appended at Aggregate version **1**. | `orderapplication_events`, one row for the printed `originator_id`. |
-| 2. Add water | `ItemAdded` is appended at version **2**; the snapshot interval is 2. | Events v1/v2 and the `orderapplication_snapshots` table. |
-| 3. Read version 1 | `GET /orders/{id}/versions/1` reconstructs the **old** Order, where water is absent. | Compare the step-2 response with the historical response. |
-| 4. Stale approve | `expected_version = 1` conflicts with current version 2 and returns HTTP **409**. | No new approval event should be appended for this rejected call. |
-| 5. Valid approve | A fresh expected version produces `OrderApproved`, version **3**. | Events v1/v2/v3 and derived `order_head.current_version`. |
+| Order Service (PostgreSQL) | <http://localhost:8102/docs> | Execute REST operations backed by PostgreSQL |
+| Order Service (MongoDB) | <http://localhost:8103/docs> | Execute the same operations backed by MongoDB |
+| Adminer | <http://localhost:8182> | Inspect PostgreSQL event and snapshot rows |
+| Mongo Express | <http://localhost:8186> | Inspect MongoDB event stream documents |
 
-**Why the snapshots matter:** reading current state normally means replaying events in order; a snapshot at version N permits replay from N+1. The saved snapshot is **not** a replacement for the event stream. **Why the version matters:** every event has a stream version, and conflicting appends are rejected, even without a separate SQL `ENTITIES` table. Running the demo twice creates different Aggregate IDs, so filter queries using the printed ID when explaining a single stream.
+**Adminer login:** System `PostgreSQL`, Server `db`, Username `eventsourcing`, Password `eventsourcing`, Database `orders_es`. Select **SQL command** to run the queries below, or select a table and then **Select data** to browse rows.
 
-## Expected results
+**Mongo Express:** open the `orders_es` database and `order_streams` collection. They appear after the first order is created in the MongoDB-backed API. Refresh the browser after each command and open the document identified by the order UUID. Do not edit the database documents or event rows manually during the lab.
 
-| Stage | Result |
-|---|---|
-| Create order | Event `Created` / aggregate version 1 |
-| Add item | Event `ItemAdded` / version 2 (snapshot interval is **2**) |
-| Load `/versions/1` | Historical order **before** the added item |
-| Approve with stale `expected_version=1` | **HTTP 409 Conflict** |
-| Approve with current version | `OrderApproved` appended / current version 3 |
+Both database GUIs are bound to localhost. Mongo Express and MongoDB have no authentication in this local teaching stack; do not expose them publicly. The PostgreSQL host port is `55432`.
 
-## Code map
+## 3. Guided exercise: create, append, replay and approve
 
-| Mechanism | Code |
-|---|---|
-| Domain event methods and invariants | [`app/domain/models.py`](app/domain/models.py) |
-| Framework-backed Event Store and snapshots | [`app/adapters/outbound/eventsourcing_application.py`](app/adapters/outbound/eventsourcing_application.py) |
-| Read projection adapter | [`app/adapters/outbound/order_head_projection.py`](app/adapters/outbound/order_head_projection.py) |
-| Snapshot serialization adapter | [`app/adapters/outbound/transcoding.py`](app/adapters/outbound/transcoding.py) |
-| Standalone schema upcasting *illustration* | [`app/infrastructure/upcasting.py`](app/infrastructure/upcasting.py) |
-| Inbound REST adapter | [`app/adapters/inbound/http_api.py`](app/adapters/inbound/http_api.py) |
-| Application service and ports | [`app/application/`](app/application/) and [`app/ports/`](app/ports/) |
-| Example script | [`scripts/demo.py`](scripts/demo.py) |
-| PostgreSQL and MongoDB Inbox adapters | [`app/adapters/outbound/postgres_inbox.py`](app/adapters/outbound/postgres_inbox.py), [`mongo_inbox.py`](app/adapters/outbound/mongo_inbox.py) and [`IDEMPOTENCY_POSTGRES_MONGODB.md`](IDEMPOTENCY_POSTGRES_MONGODB.md) |
+Follow the steps first in the PostgreSQL Swagger UI, then repeat them in the MongoDB Swagger UI. In Swagger, expand the operation, select **Try it out**, fill in the body and path parameters, and click **Execute**. Examine the HTTP status code and response body. Each service generates its own order UUID: copy the `id` returned by that service and reuse it in the subsequent operations on that service only.
 
-### Mapping the course slides to Python `eventsourcing`
+### Step 1 — Create an order (version 1)
 
-The slides use the conceptual separation **`process(command)`** (validate and decide which events to record) and **`apply(event)`** (evolve the Aggregate's state deterministically). This project uses the real [`eventsourcing` Python library](https://eventsourcing.readthedocs.io/) rather than defining methods with those literal names. **The mapping is conceptual, not a 1:1 API mapping.**
+`POST /orders`
 
-| Concept in the slides | Where it happens in this lab | What to inspect |
-|---|---|---|
-| **Command** (e.g. ApproveOrder) | HTTP handler → `OrderService.approve_order()` → `OrderApplication.approve_order()` | `app/adapters/inbound/http_api.py`, `app/application/order_service.py`, `app/adapters/outbound/eventsourcing_application.py` |
-| **`process(command)`**: check rules and decide an event | `OrderApplication` checks `expected_version`, then invokes `order.approve()`. `Order.approve()` validates `APPROVAL_PENDING` and is decorated with `@event("OrderApproved")`. | `app/domain/models.py`, `app/adapters/outbound/eventsourcing_application.py` |
-| **Append the decided event** | `OrderApplication.save(order)` persists the pending library-generated event in `orderapplication_events`, enforcing stream version consistency. | `app/adapters/outbound/eventsourcing_application.py` |
-| **`apply(event)`**: evolve state | The `@event`-decorated Aggregate method is used by the library's event machinery to update state; the framework invokes the recorded events again when reconstructing an Order. There is **no handwritten `apply()` switch** in this lab. | `app/domain/models.py` and `self.repository.get(order_id)` |
-| **Replay / historic state** | `OrderApplication.get_order_version(order_id, version)` loads the stream to the requested version; `get_order()` rebuilds current state. | `app/adapters/outbound/eventsourcing_application.py` |
-| **Snapshot** | `is_snapshotting_enabled = True`, `snapshotting_intervals = {Order: 2}`. The library can restore a snapshot and apply only subsequent events. | `app/adapters/outbound/eventsourcing_application.py` |
-
-For example, approving a pending order follows this path:
-
-```text
-POST /orders/{id}/approve
-  -> OrderService.approve_order(id, expected_version)
-  -> OrderApplication.approve_order(...)
-  -> repository.get(id)            # replay events / use latest snapshot
-  -> order.approve()               # @event("OrderApproved")
-  -> save(order)                   # append the event, version conflict on stale write
-  -> later repository.get(id)      # reconstruct approved state from history
+```json
+{
+  "consumer_id": "c-1",
+  "restaurant_id": "r-1",
+  "line_items": [
+    {"menu_item_id": "pizza", "name": "Pizza", "price": 8, "quantity": 1}
+  ]
+}
 ```
 
-**Important difference from the diagram in the slides:** with `eventsourcing`, the decorated Aggregate method contains the state change and the decorator makes it an event-sourced transition. It is **not** a standalone pure `process()` function returning event objects followed by a separately written `apply()` function. To see that explicit separation in source code, open the next lab, [Event-Sourced Saga Choreography](../event-sourced-saga-choreography/), especially `lab/domain.py` (`process()`, `apply()`, `evolve()`). The subsequent [Saga Orchestration lab](../event-sourced-saga-orchestration/) adds an Event-Sourced central orchestrator.
+Expected: HTTP `201`, `state = APPROVAL_PENDING`, `row_version = 1`, `state_version = 1`, `order_total = "8.0"` (decimal formatting may vary). Copy the `id` field.
 
-**Avoid conflating operations:** Kafka offsets, Event Store stream versions, snapshot versions, and CQRS projection checkpoints are different concepts. This first Event Sourcing service does not require a broker; publishing to external services is introduced separately in the Saga and CQRS labs.
+- **PostgreSQL:** a row with event topic ending in `Order.Created` is inserted into `orderapplication_events`.
+- **MongoDB:** a new document in `orders_es.order_streams` has `_id` equal to the returned UUID, `version: 1`, one entry in `events`, empty `snapshots` and `processedMessageIds` arrays.
 
-## PostgreSQL data to inspect
+The event contains the original creation data, not a mutable order row.
 
-The `eventsourcing` library stores events in `orderapplication_events` and snapshots in `orderapplication_snapshots`. Use:
+### Step 2 — Add an item (version 2) and inspect a snapshot
+
+`POST /orders/{order_id}/items` (replace the path parameter with the UUID)
+
+```json
+{
+  "menu_item_id": "water",
+  "name": "Water",
+  "price": 2,
+  "quantity": 1,
+  "expected_version": 1
+}
+```
+
+Expected: HTTP `200`, `row_version = 2`, two line items, total 10. An `ItemAdded` event is appended. The original creation event remains unchanged. A snapshot at version 2 is created automatically.
+
+In Adminer, open the events and snapshots tables. In Mongo Express, expand the `events` and `snapshots` arrays of the same stream document. A snapshot contains a serialized aggregate state, not just the command payload.
+
+### Step 3 — Replay a historical version
+
+`GET /orders/{order_id}/versions/{version}` with `version = 1`.
+
+Expected: HTTP `200`, only Pizza, total 8, version 1. Now invoke `GET /orders/{order_id}`: Water is present and the current version is 2. The historical read did not modify the stored stream. Try requesting version 3 before it exists: HTTP `404`.
+
+A read at version 1 cannot use a snapshot at version 2. A read at version 2 can use it directly. Later versions replay only events after the latest eligible snapshot.
+
+### Step 4 — Try a stale command (optimistic locking)
+
+`POST /orders/{order_id}/approve`
+
+```json
+{"expected_version": 1}
+```
+
+Expected: HTTP `409 Conflict` because the current stream version is 2. No event or snapshot is appended. An application-level expected-version check is useful, but it does not by itself protect two writers that both loaded version 2: the persistence adapter also guards the append (see Section 6).
+
+### Step 5 — Approve with the correct version
+
+Repeat the same operation with:
+
+```json
+{"expected_version": 2}
+```
+
+Expected: HTTP `200`, `APPROVED`, version 3. The new event is `OrderApproved`. A current read uses snapshot v2 and applies event v3. A historical read at v2 still returns `APPROVAL_PENDING`.
+
+Optional: call `POST /orders/{order_id}/cancel` with `expected_version: 3`; a cancellation event and snapshot v4 are created. Trying to add an item to an approved or cancelled order returns HTTP `400` (business rule violation).
+
+| Step | Event appended | Current version | Snapshot |
+|---|---|---:|---|
+| Create | `Created` | 1 | — |
+| Add item | `ItemAdded` | 2 | v2 |
+| Historical read | — | 2 | unchanged |
+| Stale approval | — | 2 | unchanged |
+| Correct approval | `OrderApproved` | 3 | v2 |
+| Optional cancellation | `OrderCancelled` | 4 | v4 |
+
+### Automated equivalent
 
 ```bash
-make inspect
-make inspect-snapshots
+make demo             # same sequence on both service instances
+# Or separately:
+make demo-postgres
+make demo-mongo
 ```
 
-To inspect the optional read model:
+The script prints the UUID and the responses. Each run creates a new order. The scripted sequence ends at version 3; cancellation is optional in the manual exercise.
 
-```bash
-docker compose exec -T db psql -U eventsourcing -d orders_es -c 'SELECT * FROM order_head ORDER BY updated_at DESC LIMIT 5;'
-```
+## 4. Inspect the physical data
 
-### Inspect `eventsourcing` tables in Adminer
+### PostgreSQL — one row per stored event
 
-`make up` starts PostgreSQL, the Order Service and Adminer automatically.
-
-Open **<http://localhost:8182>**, choose **PostgreSQL**, and log in with **Server:** `db`, **Username:** `eventsourcing`, **Password:** `eventsourcing`, **Database:** `orders_es`. The `db` name resolves between Docker containers; do **not** use `localhost` in Adminer's Server field.
-
-In **SQL command**, start with:
+In Adminer → SQL command, substitute the UUID of an order created on port 8102:
 
 ```sql
--- Each event is an immutable row, ordered by Aggregate version.
-SELECT originator_id, originator_version, topic
+SELECT originator_version, topic, convert_from(state, 'UTF8') AS payload
 FROM orderapplication_events
-ORDER BY originator_id, originator_version;
+WHERE originator_id = 'REPLACE-WITH-POSTGRES-ORDER-UUID'::uuid
+ORDER BY originator_version;
+```
 
--- One or more replay checkpoints, depending on the demo runs.
-SELECT originator_id, originator_version
+```sql
+SELECT originator_version, topic, convert_from(state, 'UTF8') AS snapshot
 FROM orderapplication_snapshots
-ORDER BY originator_id, originator_version;
-
--- A derived, current-version projection; not the Event Store.
-SELECT order_id, current_version, aggregate_schema_version
-FROM order_head ORDER BY updated_at DESC;
+WHERE originator_id = 'REPLACE-WITH-POSTGRES-ORDER-UUID'::uuid
+ORDER BY originator_version;
 ```
 
-Select **`orderapplication_events`** to inspect the `topic` (library event class/type), `originator_id` (Aggregate ID), `originator_version` (stream position) and `state` (serialized event data). The `state` column is encoded by the library, so it is **not guaranteed to be human-readable JSON in Adminer**: use the REST response for domain fields and this table for identity/version/replay concepts. Compare the order's event versions with `order_head.current_version`; the projection is **derived** and may briefly lag behind the Event Store because it is written separately.
+`topic` identifies the Python event class; `state` is the library's serialized JSON payload stored as bytes. The event identity is the pair `(originator_id, originator_version)`. `order_head` is an additional derived SQL projection with the current version and schema information; it is **not** the event store. Its update is a separate transaction and is not guaranteed atomic with event appends.
 
-Use `make inspect` and `make inspect-snapshots` if you prefer `psql`. The MongoDB service in this lab is only for the **separate idempotency exercise**; Adminer is a PostgreSQL UI, not a MongoDB browser.
+### MongoDB — one bounded document per event stream
 
-## Additional example - Idempotency with PostgreSQL and MongoDB
+In Mongo Express, select `orders_es` → `order_streams`. Open the document whose `_id` equals the UUID returned by port 8103. Inspect `version`, `events`, `snapshots` and `processedMessageIds`. The event topic and serialized state carry the same domain information as the PostgreSQL rows.
 
-The application above demonstrates **Event Sourcing + expected-version checks**. The HTTP adapter calls `OrderService`, not the eventsourcing framework directly. To show a different concern—**at-least-once message redelivery**—run the isolated two-backend example in [`IDEMPOTENCY_POSTGRES_MONGODB.md`](IDEMPOTENCY_POSTGRES_MONGODB.md):
+Illustrative abbreviated document after Step 5 (real payloads contain more fields):
+
+```json
+{
+  "_id": "<mongo-order-uuid>",
+  "version": 3,
+  "events": [
+    {"version": 1, "topic": "app.domain.models:Order.Created", "state": {"consumer_id": "c-1"}},
+    {"version": 2, "topic": "app.domain.models:Order.ItemAdded", "state": {"menu_item_id": "water"}},
+    {"version": 3, "topic": "app.domain.models:Order.OrderApproved", "state": {}}
+  ],
+  "snapshots": [{"version": 2, "topic": "eventsourcing.domain:Snapshot", "state": {}}],
+  "processedMessageIds": []
+}
+```
+
+The UUID and transcoded values may be represented differently from the API JSON. `version` at the document root is an atomic stream-head counter; the events themselves remain the authoritative business history. No separate `order_head` collection is required.
+
+For shell inspection:
 
 ```bash
-make idempotency-postgres
-make idempotency-mongo
-# or make idempotency-all
+make inspect             # PostgreSQL event rows and decoded payloads
+make inspect-snapshots   # PostgreSQL snapshot versions
+make inspect-mongo       # MongoDB documents
 ```
 
-Each backend receives **four deliveries, but accepts only two distinct message IDs**:
+Or use a targeted MongoDB query:
 
-| Backend | Atomicity boundary | Deduplication strategy |
+```bash
+docker compose exec mongo mongosh orders_es
+```
+
+```javascript
+db.order_streams.findOne({_id: "REPLACE-WITH-MONGO-ORDER-UUID"})
+```
+
+## 5. Idempotency on the same Order Service
+
+An expected-version check prevents conflicting writes; it does not identify a redelivered message. This exercise simulates delivery through HTTP, without a real message broker. It uses the actual Order aggregate and Event Store, not a separate demo service.
+
+Create a **fresh order** using Step 1, then call `POST /orders/{order_id}/items` with:
+
+```json
+{
+  "menu_item_id": "water",
+  "name": "Water",
+  "price": 2,
+  "quantity": 1,
+  "expected_version": 1,
+  "message_id": "m1"
+}
+```
+
+Submit the **identical request a second time** (keep `expected_version: 1` and `message_id: m1`). Both responses are HTTP `200`, version 2, Water quantity 1. The accepted message is recognized before the version check, so a retry does not become a stale-command error. The API returns the current aggregate state, not a cached original HTTP response.
+
+Next send the same item with `message_id: m2` and `expected_version: 2`, then repeat that request. Expected results:
+
+| Delivery | Stream version | Water quantity |
+|---|---:|---:|
+| m1 first | 2 | 1 |
+| m1 repeated | 2 | 1 |
+| m2 first | 3 | 2 |
+| m2 repeated | 3 | 2 |
+
+Reusing `m1` with a different item payload returns `400`. A new message with a stale expected version returns `409`. Message IDs are scoped to one order and this add-item command; the lab does not claim global deduplication for every operation.
+
+In PostgreSQL, inspect the event payloads in `orderapplication_events`. There are exactly two `ItemAddedFromMessage` events (one per accepted ID) plus `Created`. The ID and business effect are part of the **same stored event**, and replay restores the processed-ID state, including in snapshots. A unique stream-version constraint arbitrates concurrent appends. In MongoDB, inspect the same event types in `order_streams.events` and the `processedMessageIds` array: the event append, marker, new version and optional snapshot are part of one conditional document update.
+
+```bash
+make demo-idempotency
+```
+
+This command runs the four-delivery scenario on both services using fresh orders. For the specific textbook comparison between a separate SQL Inbox table and an embedded MongoDB marker, see [PostgreSQL vs MongoDB Idempotency](IDEMPOTENCY_POSTGRES_MONGODB.md). That optional exercise uses separate demo tables/collection; the main exercise above uses the real API and real aggregate.
+
+## 6. How the adapters implement the same contract
+
+| Concern | PostgreSQL | MongoDB |
 |---|---|---|
-| PostgreSQL | One database transaction | `demo_processed_messages` INSERT + `demo_order_events` append together |
-| MongoDB | One order stream document | Filter missing `processedMessageIds`, then `$push` event + `$addToSet` ID in one update |
+| Authoritative storage | `orderapplication_events` | `order_streams.events` |
+| Event serialization | `eventsourcing` mapper and transcoder | Same mapper/transcoder, JSON embedded in BSON |
+| Append guard | Unique `(originator_id, originator_version)` | Compare-and-set on `_id` and `version` |
+| Snapshots | Separate `orderapplication_snapshots` table | Embedded `snapshots` array |
+| Idempotency (API exercise) | Message ID stored with business event; restored by replay | Message ID in event and embedded marker, one atomic update |
+| Read current/history | Library repository | Latest eligible snapshot + subsequent domain events |
+| Extra projection | `order_head` (separate transaction) | Stream-head version in document |
 
-These are **small standalone persistence examples** of the same message-processing contract, not replacements for the `eventsourcing` library tables. With MongoDB, a separate Inbox collection and a separate event collection would require a multi-document transaction; this compact demo embeds both within a bounded document instead.
+The critical MongoDB write in [`mongo_order_store.py`](app/adapters/outbound/mongo_order_store.py) has the following shape:
 
-```mermaid
-sequenceDiagram
-  participant Broker
-  participant Handler as Idempotent handler
-  participant DB as Event store + Inbox
-  Broker->>Handler: OrderCreated(m1)
-  Handler->>DB: Atomic event append + mark m1
-  DB-->>Handler: Accepted (count = 1)
-  Broker->>Handler: Redelivery OrderCreated(m1)
-  Handler->>DB: Same atomic conditional operation
-  DB-->>Handler: Duplicate ignored (count = 1)
+```python
+collection.update_one(
+    {"_id": str(order.id), "version": base_version},
+    {"$set": {"version": order.version}, "$push": {"events": {"$each": events}}},
+)
 ```
 
-## What is intentionally simplified?
+The real code includes snapshot and processed-ID updates when needed. If another writer has advanced the version, no document matches and the API returns `409` (unless the same message was already accepted). This is a storage-level check, not an in-memory lock. PostgreSQL rejects duplicate event versions through its unique constraint. Both adapters check the state read from the Event Store before applying a command.
 
-The PostgreSQL Event Store is the source of truth; snapshots are replay optimizations, and `order_head` is only a **derived** projection. Projection updates occur in a separate local transaction, so they are not guaranteed to be atomic with event appends. The schema upcaster is a **standalone demonstration**, not wired into the library's event deserialization. Reliable publishing to Kafka or RabbitMQ is **not implemented** here.
+**MongoDB trade-off:** this deliberately bounded aggregate document avoids multi-document transactions. The BSON document limit is 16 MiB, and the adapter reads the entire stream document even when replay begins from a snapshot. It illustrates the mechanism but is not suitable for unbounded streams. A production design might store individual event documents and coordinate stream heads and Inbox records using transactions on a replica set. Neither adapter in this lab implements reliable broker publishing, notification-log equivalence or global exactly-once delivery.
 
-The core `Order` still inherits from the `eventsourcing` framework's aggregate class and uses its event decorator. This is a pragmatic exception to framework-independent Domain design, documented for transparency. The MongoDB inbox example uses a bounded **single-document atomic update**; it is not a general MongoDB Event Store or a substitute for transactions across multiple documents.
+## 7. Connect the code to the lecture slides
 
-**Slide placement:** present the Aggregate comparison on **slide 23**; connect snapshots to **slide 16**, optimistic locking to **slide 14**, and the standalone PostgreSQL vs MongoDB idempotency demo to **slide 19** of the 44-slide deck.
+| Slide concept | Code to follow |
+|---|---|
+| Aggregate-only vs Event Sourcing | Compare `../aggregate-only` with this lab's `OrderStore` adapters |
+| Command methods / `process()` | [`order_service.py`](app/application/order_service.py), then the adapter and the `Order` method |
+| Applying events / `apply()` | [`models.py`](app/domain/models.py): decorated methods; the framework's `mutate()` applies stored events during replay |
+| Event Store | [`eventsourcing_application.py`](app/adapters/outbound/eventsourcing_application.py) and [`eventsourcing_store.py`](app/adapters/outbound/eventsourcing_store.py) vs [`mongo_order_store.py`](app/adapters/outbound/mongo_order_store.py) |
+| Optimistic locking | PostgreSQL unique event version vs MongoDB conditional update |
+| Snapshots | `snapshotting_intervals = {Order: 2}` vs `Snapshot.take(order)` |
+| Idempotent message processing | `ItemAddedFromMessage`, `has_item_message()` and the retry logic in both adapters |
+| Event schema evolution | [`upcasting.py`](app/infrastructure/upcasting.py): standalone version-1-to-version-2 payload example; **not** registered in live deserialization |
+| Hexagonal Architecture | [`main.py`](app/main.py), [`order_store.py`](app/ports/order_store.py), [`http_api.py`](app/adapters/inbound/http_api.py) |
 
-## Test and cleanup
+The `eventsourcing` decorator combines event creation and application; there is no handwritten `process()`/`apply()` switch here. The Saga labs show explicit implementations of those methods. The mapper preserves UUIDs, timestamps, custom `OrderLineItem` snapshot values and event type names. Do not confuse `row_version` / `state_version` (aggregate stream position) with `aggregate_schema_version` / `event_schema_version` (schema evolution).
 
+## 8. Test, restart and clean up
 
 ```bash
-make test               # in-memory event store, no DB dependency
-make test-integration   # PostgreSQL-backed integration tests
+make test                       # offline tests, in-memory and fake collection
+make test-integration            # both real database suites
+# Or: make test-integration-postgres / make test-integration-mongo
 make logs
 make down
-make reset              # WARNING: deletes demo data
 ```
 
+The integration suites run the same HTTP contract against each database. Additional tests inspect event and snapshot persistence and verify conflicting writes, including concurrent MongoDB appends and concurrent duplicate deliveries. The fake-collection tests demonstrate adapter logic only, not actual MongoDB concurrency guarantees.
 
+`make down` stops both APIs and GUIs but preserves named volumes. Run `make up` again and retrieve an existing order UUID from the corresponding Swagger UI to confirm persistence. `make reset` **deletes both database volumes and all lab data**. No reset is required merely to switch between APIs; they are independent instances. Existing PostgreSQL events retain their original event classes. Existing MongoDB data from the earlier optional Inbox example remains in `orders_es_demo`; it is not automatically migrated into the new authoritative `orders_es` store.

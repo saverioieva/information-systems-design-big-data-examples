@@ -96,6 +96,27 @@ class Order(Aggregate):
         quantity: int,
         event_schema_version: Optional[int] = None,
     ) -> None:
+        self._add_item(menu_item_id, name, price, quantity, event_schema_version)
+
+    def has_item_message(self, message_id, menu_item_id, name, price, quantity):
+        """Deduplication scope is one order; IDs are part of the event stream."""
+        for entry in getattr(self, "_processed_item_messages", []):
+            if entry["message_id"] == message_id:
+                if entry["payload"] != [menu_item_id, name, price, quantity]:
+                    raise ValueError("Message ID already used with a different payload")
+                return True
+        return False
+
+    @event("ItemAddedFromMessage")
+    def add_item_from_message(self, message_id: str, menu_item_id: str,
+                              name: str, price: float, quantity: int) -> None:
+        self._add_item(menu_item_id, name, price, quantity)
+        if not hasattr(self, "_processed_item_messages"):
+            self._processed_item_messages = []
+        self._processed_item_messages.append({"message_id": message_id,
+                                              "payload": [menu_item_id, name, price, quantity]})
+
+    def _add_item(self, menu_item_id, name, price, quantity, event_schema_version=None):
         if self.state != OrderState.APPROVAL_PENDING:
             raise ValueError("Cannot modify a non-pending order")
 

@@ -1,6 +1,6 @@
 .PHONY: adminer up down reset logs test demo-happy demo-compensation demo-recovery demo-reply-pseudo-event inspect inspect-order inspect-accounting inspect-kitchen inspect-saga
 up:
-	docker compose up -d --build --wait order accounting kitchen orchestrator
+	docker compose up -d --build --wait order accounting kitchen orchestrator adminer
 
 adminer:
 	docker compose up -d adminer

@@ -1,6 +1,6 @@
 .PHONY: up down logs demo test inspect reset
 up:
-	docker compose up -d --build db app
+	docker compose up -d --build db app adminer
 
 down:
 	docker compose down

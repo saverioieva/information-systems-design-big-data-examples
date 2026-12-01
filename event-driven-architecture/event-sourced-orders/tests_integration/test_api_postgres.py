@@ -130,3 +130,24 @@ def test_db_level_optimistic_locking_with_postgres() -> None:
 
     with pytest.raises(IntegrityError):
         app_pg.save(order_v2)
+
+
+def test_concurrent_duplicate_message_is_appended_once():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.adapters.outbound.eventsourcing_store import EventsourcingOrderStore
+
+    store = EventsourcingOrderStore()
+    order_id = store.create_order('c', 'r', [{'menu_item_id': 'a', 'name': 'A', 'price': 4, 'quantity': 1}])
+    barrier = Barrier(2)
+
+    def send(_):
+        barrier.wait(timeout=10)
+        store.add_item_to_order(order_id, 'b', 'B', 5, 1, 1, 'm1')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(send, [0, 1]))
+    assert store.get_order(order_id).version == 2
+    assert store.get_order(order_id).has_item_message('m1', 'b', 'B', 5, 1)
+    with psycopg.connect(_build_dsn()) as con:
+        assert con.execute('SELECT COUNT(*) FROM orderapplication_events WHERE originator_id=%s', (order_id,)).fetchone()[0] == 2

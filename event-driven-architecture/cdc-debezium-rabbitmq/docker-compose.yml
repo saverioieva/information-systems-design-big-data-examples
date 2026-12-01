@@ -18,7 +18,7 @@ services:
   adminer:
     image: adminer:4
     ports:
-      - "8084:8080"
+      - "127.0.0.1:8084:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,10 +79,10 @@ services:
       - "18083:8083"
     environment:
       BOOTSTRAP_SERVERS: kafka:19092
-      GROUP_ID: ch5-connect
-      CONFIG_STORAGE_TOPIC: ch5_connect_config
-      OFFSET_STORAGE_TOPIC: ch5_connect_offsets
-      STATUS_STORAGE_TOPIC: ch5_connect_status
+      GROUP_ID: cdc-connect
+      CONFIG_STORAGE_TOPIC: connect.configs
+      OFFSET_STORAGE_TOPIC: connect.offsets
+      STATUS_STORAGE_TOPIC: connect.status
       CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
       CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
       CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1

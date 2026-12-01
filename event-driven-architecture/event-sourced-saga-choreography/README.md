@@ -75,7 +75,7 @@ make down
 | `make demo-duplicate` | Runs a happy case, re-publishes the exact same `OrderCreated` integration notification (same `message_id`), then re-reads Accounting's events. | Accounting's event count does **not** increase; the Inbox already contains that ID. |
 | `make demo-recovery` | Stops Kitchen, creates a new Order, then restarts Kitchen and waits for completion. | The durable RabbitMQ queue retains the event; the flow finishes **APPROVED** after restart. |
 | `make inspect-order`, `make inspect-accounting`, `make inspect-kitchen` | Run SQL against **each service's own** PostgreSQL `events` table. | See different event types and independent Aggregate versions. |
-| `make adminer` | Starts optional Adminer. | Browser SQL UI at **http://localhost:8185**. |
+| `make adminer` | Starts Adminer again if it was stopped (normally unnecessary). | Browser SQL UI at **http://localhost:8185**. |
 | `make test` | Runs tests for both outcomes, duplicates, replay and handler boundaries (inside a container). | Green test report; no external broker needed for test logic. |
 | `make reset` | Removes the stack and **all** its PostgreSQL/RabbitMQ volumes. | **Destroys the lab data.** |
 
@@ -127,7 +127,7 @@ The Make target stops Kitchen, creates an Order and lets Accounting produce `int
 
 ## Explore PostgreSQL with Adminer
 
-Run `make adminer`, then open **http://localhost:8185**. Use **System = PostgreSQL**, **Username = demo**, **Password = demo**, **Database = events**, and select one **Server** at a time:
+Adminer starts automatically with `make up`. Open **http://localhost:8185**. Use **System = PostgreSQL**, **Username = demo**, **Password = demo**, **Database = events**, and select one **Server** at a time:
 
 | Server | Which service owns it? | What to observe after demos |
 |---|---|---|

@@ -29,7 +29,7 @@ def create_router(service: OrderService):
     @router.post("/{order_id}/items", response_model=OrderResponse)
     def add_item_to_order(order_id: UUID, payload: AddItemToOrderRequest):
         return respond(lambda: service.add_item_to_order(order_id, payload.menu_item_id,
-                  payload.name, float(payload.price), payload.quantity, payload.expected_version))
+                  payload.name, float(payload.price), payload.quantity, payload.expected_version, payload.message_id))
 
     @router.post("/{order_id}/approve", response_model=OrderResponse)
     def approve_order(order_id: UUID, payload: VersionedCommandRequest | None = None):

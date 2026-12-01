@@ -60,7 +60,8 @@ class OrderHeadProjector:
           current_version = EXCLUDED.current_version,
           aggregate_schema_version = EXCLUDED.aggregate_schema_version,
           state_version = EXCLUDED.state_version,
-          updated_at = EXCLUDED.updated_at;
+          updated_at = EXCLUDED.updated_at
+        WHERE order_head.current_version <= EXCLUDED.current_version;
         '''
         params = {
             "order_id": str(order.id),

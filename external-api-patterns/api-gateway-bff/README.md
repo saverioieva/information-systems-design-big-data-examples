@@ -1,6 +1,6 @@
 # External API Gateway and Backends for Frontends (BFF)
 
-This standalone lab supports **Chapter 6, API Gateway and BFF slides (roughly 2-17)**. It reuses the four lightweight FastAPI backends from the previous-year GraphQL project and adds three independently deployable edge APIs. **All data is in memory**; no database or Saga is required.
+This standalone lab supports **Chapter 6: API Gateway, API Composition and Backends for Frontends**. Four lightweight FastAPI backend services are accessed through three separately deployable edge APIs. **All data is in memory**; no database or Saga is required.
 
 ## Learning goals
 
@@ -29,7 +29,7 @@ flowchart TD
   B2 --> A
 ```
 
-The BFFs are **separate HTTP services / Compose deployments**, not merely different URLs in one gateway. For teaching simplicity, they share the small `common/clients.py` backend communication utility, but each owns its API projection.
+The BFFs are **separate HTTP services / containers within the Compose stack**, not merely different URLs in one gateway. For teaching simplicity, they share the small `common/clients.py` backend communication utility, but each owns its API projection.
 
 | Endpoint | URL | Calls behind the scenes |
 | --- | --- | --- |
@@ -38,7 +38,22 @@ The BFFs are **separate HTTP services / Compose deployments**, not merely differ
 | Mobile BFF | http://localhost:9207/orders/1001 | Order, Delivery and Accounting |
 | Browser BFF | http://localhost:9208/orders/1001 | Order, Kitchen, Delivery and Accounting |
 
-Backend Swagger UIs are exposed on ports **8701** (Order), **8702** (Kitchen), **8703** (Delivery) and **8704** (Accounting); add `/docs` to their URLs.
+## Explore the APIs in Swagger UI
+
+Once the stack is running (`make up`, then `make ps`), open these interactive REST documentation pages:
+
+| API | Swagger UI |
+| --- | --- |
+| API Gateway | [localhost:9206/docs](http://localhost:9206/docs) |
+| Mobile BFF | [localhost:9207/docs](http://localhost:9207/docs) |
+| Browser BFF | [localhost:9208/docs](http://localhost:9208/docs) |
+| Order Service | [localhost:8701/docs](http://localhost:8701/docs) |
+| Kitchen Service | [localhost:8702/docs](http://localhost:8702/docs) |
+| Delivery Service | [localhost:8703/docs](http://localhost:8703/docs) |
+| Accounting Service | [localhost:8704/docs](http://localhost:8704/docs) |
+
+Expand a GET operation, select **Try it out**, enter `1001` as `order_id`, and select **Execute**. Compare the response body and HTTP status for the routing endpoint, the composition endpoint and both BFFs. The backend pages let you inspect each individual resource independently. The following guided demos automate these same comparisons.
+
 
 ## Guided demo 1: routing, composition, and client-specific views
 
@@ -54,7 +69,7 @@ make demo
 
 **B. API Composition**: `GET /order-details/1001` returns one combined document with the Order and nested `kitchen`, `delivery`, `payment`. The **gateway**, not the client, performs the HTTP fan-out. The three optional backend calls run concurrently after loading the Order.
 
-**C. Mobile BFF**: `GET /orders/1001` returns a compact response (`orderId`, `status`, `etaMinutes`, `paymentStatus`). The Kitchen Service is deliberately not called.
+**C. Mobile BFF**: `GET /orders/1001` returns a compact response (`orderId`, `status`, `etaMinutes`, `paymentStatus`, `warnings`). The Kitchen Service is deliberately not called.
 
 **D. Browser BFF**: `GET /orders/1001` returns the detailed view with items, kitchen, delivery and payment data.
 

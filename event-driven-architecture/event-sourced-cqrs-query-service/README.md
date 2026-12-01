@@ -125,11 +125,7 @@ Run the following **in order** after `make up`, from this directory. This stack 
 
 ### Browse the four PostgreSQL Event Stores using Adminer
 
-Start the optional SQL browser *after* `make up`:
-
-```bash
-make adminer
-```
+Adminer starts automatically with `make up`.
 
 Open **<http://localhost:8184>** → select **PostgreSQL** → **Username:** `demo`, **Password:** `demo`, **Database:** `events`. Select **Server** `order-db`, `accounting-db`, `kitchen-db`, or `saga-db` (the names of four independent Compose services). After login, click **SQL command** and inspect:
 

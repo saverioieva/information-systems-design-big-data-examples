@@ -17,6 +17,7 @@ services:
     depends_on:
       db: {condition: service_healthy}
     environment: &postgres_env
+      ORDER_STORE_BACKEND: postgres
       PERSISTENCE_MODULE: eventsourcing.postgres
       POSTGRES_DBNAME: orders_es
       POSTGRES_HOST: db
@@ -24,17 +25,45 @@ services:
       POSTGRES_USER: eventsourcing
       POSTGRES_PASSWORD: eventsourcing
     ports: ["8102:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  orders-es-mongo:
+    build: .
+    depends_on:
+      mongo: {condition: service_healthy}
+    environment: &mongo_env
+      ORDER_STORE_BACKEND: mongo
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: orders_es
+    ports: ["8103:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   orders-es-tests:
+    profiles: ["test"]
     build: .
     environment:
       PERSISTENCE_MODULE: eventsourcing.popo
     command: ["pytest", "tests", "-q"]
   orders-es-integration-tests:
+    profiles: ["test"]
     build: .
     depends_on:
       db: {condition: service_healthy}
     environment: *postgres_env
-    command: ["pytest", "tests_integration", "-q"]
+    command: ["pytest", "tests_integration/test_api_postgres.py", "tests_integration/test_backend_contract.py", "-q"]
+  orders-es-mongo-integration-tests:
+    profiles: ["test"]
+    build: .
+    depends_on:
+      mongo: {condition: service_healthy}
+    environment: *mongo_env
+    command: ["pytest", "tests_integration/test_api_mongo.py", "tests_integration/test_backend_contract.py", "-q"]
   mongo:
     image: mongo:7.0
     volumes: ["mongo_event_demo:/data/db"]
@@ -43,7 +72,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+  mongo-express:
+    image: mongo-express:1.0.2
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+      ME_CONFIG_BASICAUTH_ENABLED: "false"
+    ports: ["127.0.0.1:8186:8081"]
   idempotency-demo:
+    profiles: ["demo"]
     build: .
     environment:
       IDEMPOTENCY_POSTGRES_DSN: postgresql://eventsourcing:eventsourcing@db:5432/orders_es
