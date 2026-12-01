@@ -1,6 +1,6 @@
 .PHONY: up down logs demo test test-integration inspect inspect-snapshots idempotency-postgres idempotency-mongo idempotency-all reset
 up:
-	docker compose up -d --build db orders-es
+	docker compose up -d --build db orders-es adminer
 
 down:
 	docker compose down

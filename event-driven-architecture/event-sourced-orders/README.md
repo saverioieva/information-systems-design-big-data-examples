@@ -203,11 +203,7 @@ docker compose exec -T db psql -U eventsourcing -d orders_es -c 'SELECT * FROM o
 
 ### Inspect `eventsourcing` tables in Adminer
 
-`make up` does not automatically start the optional Adminer container. In this directory, run:
-
-```bash
-docker compose up -d adminer
-```
+`make up` starts PostgreSQL, the Order Service and Adminer automatically.
 
 Open **<http://localhost:8182>**, choose **PostgreSQL**, and log in with **Server:** `db`, **Username:** `eventsourcing`, **Password:** `eventsourcing`, **Database:** `orders_es`. The `db` name resolves between Docker containers; do **not** use `localhost` in Adminer's Server field.
 
