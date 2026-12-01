@@ -69,15 +69,6 @@ def find_order_by_cqrs(order_id: str, request: Request):
             "elapsed_ms": round((time.perf_counter() - start) * 1000, 2)}
 
 
-@router.get("/order-history/{order_id}")
-def get_order_history(order_id: str, request: Request):
-    """Event timeline projected from Order, Accounting and Kitchen notifications."""
-    history = request.app.state.query_store.history(order_id)
-    if history is None:
-        raise HTTPException(status_code=404, detail="History not yet projected or order not found")
-    return history
-
-
 @router.post("/internal/reset-projection")
 def reset_projection(request: Request):
     if os.getenv("LAB_ADMIN_ENABLED", "0") != "1":

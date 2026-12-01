@@ -15,7 +15,7 @@ def store():
     return QueryStore(client=mongomock.MongoClient())
 
 
-def test_history_is_one_document_with_checkpoint_and_idempotent_timeline():
+def test_projection_is_one_document_with_checkpoints_and_idempotency():
     db = store()
     created = event("integration.order.created", "order", 1, consumer_id="c1",
                     restaurant_id="r1", total=18.0)
@@ -24,14 +24,17 @@ def test_history_is_one_document_with_checkpoint_and_idempotent_timeline():
     assert db.project(event("integration.accounting.authorized", "accounting", 1)) is True
     assert db.project(event("integration.kitchen.accepted", "kitchen", 1)) is True
     assert db.project(event("integration.order.approved", "order", 2)) is True
-    doc = db.history("o-1")
+    doc = db.orders.find_one({"_id": "o-1"})
     assert doc["order_status"] == "APPROVED"
     assert doc["payment_status"] == "AUTHORIZED"
     assert doc["kitchen_status"] == "ACCEPTED"
     assert doc["source_versions"] == {"order": 2, "accounting": 1, "kitchen": 1}
-    assert len(doc["timeline"]) == 4
+    assert "timeline" not in doc
+    assert set(doc["processed_message_ids"]) == {"order-1", "order-2", "accounting-1", "kitchen-1"}
+    assert doc["revision"] == 4
+    assert db.orders.count_documents({}) == 1
     assert db.stats()["orders"] == 1
-    assert db.stats()["projected_events"] == 4
+    assert db.stats()["processed_messages"] == 4
 
 
 def test_late_old_record_cannot_overwrite_new_status():
@@ -41,13 +44,20 @@ def test_late_old_record_cannot_overwrite_new_status():
                                 consumer_id="c", restaurant_id="r", total=1))
     assert db.find_order("o-1")["order_status"] == "APPROVED"
     assert db.find_order("o-1")["consumer_id"] == "c"
-    assert len(db.history("o-1")["timeline"]) == 2  # older event is retained in history
+    doc = db.orders.find_one({"_id": "o-1"})
+    assert doc["source_versions"] == {"order": 2}
+    assert set(doc["processed_message_ids"]) == {"order-1", "order-2"}
+    assert doc["revision"] == 2
+    assert "timeline" not in doc
+    assert not db.project(event("integration.order.created", "order", 1,
+                                consumer_id="c", restaurant_id="r", total=1))
+    assert db.stats()["processed_messages"] == 2
 
 
-def test_reset_erases_derived_history_only():
+def test_reset_erases_derived_projection_only():
     db = store()
     db.project(event("integration.kitchen.rejected", "kitchen", 1))
     assert db.stats()["orders"] == 1
     db.reset()
     assert db.find_order("o-1") is None
-    assert db.stats() == {"orders": 0, "projected_events": 0}
+    assert db.stats() == {"orders": 0, "processed_messages": 0}

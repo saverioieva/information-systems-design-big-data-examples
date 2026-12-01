@@ -2,7 +2,7 @@
 
 An order and its per-source version checkpoints live in ONE Mongo document.
 One conditional document update atomically records each delivered Integration
-Event ID, evolves current state for new versions and appends a history entry.
+Event ID and evolves the materialized state for new source versions.
 """
 from __future__ import annotations
 
@@ -46,12 +46,6 @@ class QueryStore:
         if version <= 0:
             raise ValueError("Source version must be positive")
         changes = changes_for(kind, envelope.get("data", {}))
-        timeline_entry = {
-            "message_id": envelope["message_id"],
-            "source": source,
-            "source_version": version,
-            "event_type": kind,
-        }
         for _ in range(20):
             current = self.orders.find_one({"_id": order_id})
             if current is None:
@@ -65,7 +59,6 @@ class QueryStore:
                         "payment_status": "NOT_STARTED",
                         "kitchen_status": "NOT_STARTED",
                         "source_versions": {},
-                        "timeline": [],
                         "processed_message_ids": [],
                         "revision": 0,
                         "updated_at": datetime.now(timezone.utc),
@@ -89,7 +82,6 @@ class QueryStore:
             update = {
                 "$set": set_fields,
                 "$addToSet": {"processed_message_ids": envelope["message_id"]},
-                "$push": {"timeline": timeline_entry},
                 "$inc": {"revision": 1},
             }
             result = self.orders.update_one(
@@ -115,19 +107,12 @@ class QueryStore:
             "source_versions": document.get("source_versions", {}),
         }
 
-    def history(self, order_id: str) -> dict[str, Any] | None:
-        current = self.find_order(order_id)
-        if current is None:
-            return None
-        doc = self.orders.find_one({"_id": order_id}, {"timeline": 1})
-        # Arrival order, not a global causal order across independent services.
-        return {**current, "timeline": doc.get("timeline", [])}
-
     def reset(self) -> None:
         """Lab-only: delete derived MongoDB documents, never source events."""
         self.orders.delete_many({})
 
     def stats(self) -> dict[str, int]:
+        # Each distinct handled message increments revision in the same atomic update.
         return {"orders": self.orders.count_documents({}),
-                "projected_events": sum(len(doc.get("timeline", []))
-                                        for doc in self.orders.find({}, {"timeline": 1}))}
+                "processed_messages": sum(doc.get("revision", 0)
+                                          for doc in self.orders.find({}, {"revision": 1}))}

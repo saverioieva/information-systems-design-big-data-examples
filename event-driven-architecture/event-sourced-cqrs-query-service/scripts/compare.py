@@ -37,10 +37,6 @@ def comparison(client: httpx.Client, oid: str, wait_projection: bool = True):
         except ValueError:
             data = res.text
         print(f"{strategy:12s} HTTP {res.status_code}: {json.dumps(data, default=str)}")
-        if strategy == "cqrs" and res.status_code == 200:
-            timeline = client.get(f"{QUERY}/order-history/{oid}", timeout=6)
-            timeline.raise_for_status()
-            print(f"history      {len(timeline.json()['timeline'])} integration events in MongoDB timeline")
         if strategy == "cqrs":
             assert res.status_code == 200
     return oid

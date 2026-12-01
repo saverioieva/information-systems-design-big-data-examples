@@ -47,21 +47,21 @@ inspect-saga:
 
 # Both strategies query the SAME order through the SAME external History API.
 demo-comparison:
-	docker compose run --rm --no-deps --entrypoint python demo -m scripts.compare --scenario compare
+	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare
 
 demo-outage:
-	docker compose run --rm --no-deps --entrypoint python demo -m scripts.compare --scenario compare
+	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare
 	@trap 'docker compose start kitchen >/dev/null' EXIT; \
 	 docker compose stop kitchen; \
-	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.compare --scenario compare-last
+	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
 
 # Kafka retains integration events while the History consumer is offline.
 demo-catchup:
 	docker compose stop history
 	@trap 'docker compose start history >/dev/null' EXIT; \
-	 docker compose run --rm --no-deps demo --scenario create-only; \
+	 docker compose run --rm --no-deps --build demo --scenario create-only; \
 	 docker compose start history; \
-	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.compare --scenario compare-last
+	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
 
 # Stop the consumer before resetting its committed Kafka offsets. Then rebuild
 # the MongoDB projection from the topic's EARLIEST RETAINED records.
@@ -73,10 +73,10 @@ rebuild-projection:
 	 docker compose exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:19092 --group order-history-view --topic orders.integration --reset-offsets --to-earliest --execute; \
 	 docker compose start history; \
 	 trap - EXIT; \
-	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.compare --scenario compare-last
+	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
 
 inspect-query:
-	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.find({}, {_id:1, order_status:1, payment_status:1, kitchen_status:1, source_versions:1, timeline:1}).limit(10).forEach(printjson)'
+	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.find({}, {_id:1, order_status:1, payment_status:1, kitchen_status:1, source_versions:1, processed_message_ids:1, revision:1, updated_at:1}).limit(10).forEach(printjson)'
 
 kafka-info:
 	docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --describe --topic orders.integration

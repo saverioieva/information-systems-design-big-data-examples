@@ -58,3 +58,10 @@ def test_cqrs_uses_only_its_local_database():
     response = query_api.find_order_by_cqrs("order-1", request)
     assert response["strategy"] == "CQRS_PROJECTION"
     assert response["queried_services"] == []
+    assert "timeline" not in response
+
+
+def test_public_query_routes_focus_on_two_find_order_strategies():
+    paths = {route.path for route in query_api.router.routes
+             if not route.path.startswith("/internal/")}
+    assert paths == {"/find-order/{order_id}/composition", "/find-order/{order_id}/cqrs"}
