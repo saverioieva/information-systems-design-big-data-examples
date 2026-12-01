@@ -1,5 +1,7 @@
 # Information Systems Design and Big Data — Examples
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Hands-on examples for the **Information Systems Design and Big Data** course at
 the Polytechnic University of Bari.
 
@@ -64,3 +66,14 @@ docker compose down -v
 These examples are designed for teaching and local experimentation. They
 illustrate architectural concepts but do not represent complete production
 configurations.
+
+## License
+
+This repository is released under the [MIT License](LICENSE).
+
+The source code and accompanying documentation may be freely used, modified, and
+redistributed, including for educational, research, and commercial purposes,
+provided that the original copyright and license notices are preserved in
+accordance with the license terms.
+
+Copyright © 2026 [SisInf Lab](https://swot.sisinflab.poliba.it/), [Polytechnic University of Bari](http://www.poliba.it/).
