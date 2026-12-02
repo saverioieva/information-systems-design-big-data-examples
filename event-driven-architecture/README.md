@@ -53,7 +53,7 @@ Event Sourcing is an architectural pattern, not a particular library. All Postgr
 
 In Labs 5–7 the authoritative tables are `labapplication_events` and `labapplication_snapshots`; `events` and `aggregate_heads` are read-only views. The standalone Orders lab uses `orderapplication_events` and `orderapplication_snapshots`. `originator_id` is the aggregate identity, distinct from an individual `event_id`, message ID or correlation ID. Run `make inspect-snapshots` after the Saga happy path. `make test-postgres` uses a disposable database for a real transactional rollback test.
 
-MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in CQRS it holds only derived state. Lab 7 separates the clean `order_history` view, `aggregate_snapshots`, `projection_metadata` and `projection_checkpoints` in a single-node replica set. A local MongoDB transaction protects the live updates; the snapshots are periodic and are built by the query handler, not sent by producers. The CQRS lab's event token checks read-your-writes for a specified Integration Event; its offline checkpoint rebuild restores query-side snapshots and replays the Kafka tail (`make demo-consistency-token`, `make demo-snapshot-rebuild`). The [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) reuses that backend and token contract.
+MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in CQRS it holds only derived state. Lab 7 separates the clean `order_history` view, `aggregate_snapshots`, `projection_metadata` and `projection_checkpoints` in a single-node replica set. A local MongoDB transaction protects the live updates; the snapshots are periodic and are built by the query handler, not sent by producers. The CQRS lab supports two independent optional tokens: `event_id` checks one Integration Event (read-your-writes), while `saga_token` checks the terminal marker and every executed Saga step, including compensations. Both scalar tokens are returned by CreateOrder and initially share the OrderCreated Event ID, also used as the Saga correlation ID; the Query Service checks the terminal marker locally, without polling the orchestrator. Supplying both requires all requested IDs; omitting both leaves the view eventually consistent. Saga completion is independent of projection catch-up (`make demo-consistency-token`, `make demo-saga-consistency-token`). Its offline checkpoint rebuild restores query-side snapshots and replays the Kafka tail (`make demo-snapshot-rebuild`). The [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) reuses that backend and token contract.
 
 **Upgrade:** the older explicit SQL Saga stores are not schema-compatible. Start a fresh Compose project or back up and reset disposable volumes before the new labs; no automatic migration is provided.
 
@@ -244,6 +244,7 @@ make demo-delivery
 make demo-outage
 make rebuild-projection
 make demo-consistency-token
+make demo-saga-consistency-token
 make demo-snapshot-rebuild
 make test-mongo
 make down

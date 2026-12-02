@@ -19,7 +19,7 @@ from pymongo.write_concern import WriteConcern
 from pymongo.read_preferences import ReadPreference
 
 from app.query.projection_snapshot import SourceProjection, take_snapshot, load_snapshot
-from app.query.projection_rules import ProjectionNotReady, changes_for
+from app.query.projection_rules import require_events, changes_for
 
 SOURCES = ("order", "accounting", "kitchen", "delivery")
 SNAPSHOT_INTERVAL = 2
@@ -34,7 +34,7 @@ def empty_view(order_id):
 
 def empty_metadata(order_id):
     return {"_id": order_id, "source_versions": {}, "processed_message_ids": [],
-            "pending_observations": {}, "revision": 0, "updated_at": datetime.now(timezone.utc)}
+            "pending_observations": {}, "saga_outcome": None, "revision": 0, "updated_at": datetime.now(timezone.utc)}
 
 
 def restore_source(order_id, source, encoded, tail):
@@ -91,6 +91,8 @@ class QueryStore:
 
     def project(self, envelope: dict[str, Any]) -> bool:
         kind, source = envelope["type"], envelope["source"]
+        if source == "saga" and kind in ("integration.saga.completed", "integration.saga.compensated"):
+            return self.project_saga_outcome(envelope)
         if source not in SOURCES or not kind.startswith(f"integration.{source}."):
             raise ValueError(f"Unknown integration event: {kind}, source: {source}")
         order_id, version = envelope["order_id"], int(envelope["version"])
@@ -141,18 +143,51 @@ class QueryStore:
 
         return self.transaction(apply)
 
-    def find_order(self, order_id: str, event_id: str | None = None) -> dict[str, Any] | None:
+    def project_saga_outcome(self, envelope):
+        """Store the terminal barrier; it may arrive before some participant events."""
+        oid, data = envelope["order_id"], envelope["data"]
+        token, required = data["saga_token"], data["required_event_ids"]
+        if (not isinstance(token, str) or not token or not isinstance(required, list)
+                or token not in required or any(not isinstance(eid, str) or not eid for eid in required)
+                or envelope["type"] != "integration.saga." + data["status"].lower()):
+            raise ValueError("Invalid Saga outcome")
+        outcome = {"saga_token": token, "status": data["status"],
+                   "required_event_ids": list(dict.fromkeys(required))}
+        def apply(session):
+            view = self.orders.find_one({"_id": oid}, session=session)
+            meta = self.metadata.find_one({"_id": oid}, session=session)
+            snaps = self.snapshots.find_one({"_id": oid}, session=session)
+            if not (view is None and meta is None and snaps is None) and any(x is None for x in (view, meta, snaps)):
+                raise RuntimeError("Incomplete projection; restore checkpoint or rebuild")
+            meta = meta if meta is not None else empty_metadata(oid)
+            if envelope["message_id"] in meta["processed_message_ids"]:
+                return False
+            if meta.get("saga_outcome") is not None and meta["saga_outcome"] != outcome:
+                raise ValueError("Conflicting Saga outcomes")
+            meta["saga_outcome"] = outcome
+            meta["processed_message_ids"].append(envelope["message_id"])
+            meta["revision"] += 1
+            meta["updated_at"] = datetime.now(timezone.utc)
+            self._write_order(view if view is not None else empty_view(oid), meta,
+                              snaps["sources"] if snaps is not None else {}, session)
+            return True
+        return self.transaction(apply)
+
+    def find_order(self, order_id: str, event_id: str | None = None,
+                   saga_token: str | None = None) -> dict[str, Any] | None:
         # Preserve the REST/GraphQL response shape. A snapshot transaction reads
         # both collections at the same instant, including the exact-event marker.
         def read(session):
             view = self.orders.find_one({"_id": order_id}, session=session)
             meta = self.metadata.find_one({"_id": order_id}, session=session)
-            if event_id is not None and (meta is None or event_id not in meta["processed_message_ids"]):
-                raise ProjectionNotReady(event_id)
+            require_events(meta["processed_message_ids"] if meta else [], event_id, saga_token,
+                           meta.get("saga_outcome") if meta else None)
             if view is None and meta is None:
                 return None
             if view is None or meta is None:
                 raise RuntimeError("Incomplete projection; restore checkpoint or rebuild")
+            if not meta["source_versions"]:
+                return None  # a terminal marker alone must not expose an empty business view
             return {"order_id": order_id, **{key: value for key, value in view.items() if key != "_id"},
                     "updated_at": meta["updated_at"].isoformat(),
                     "source_versions": meta["source_versions"]}
@@ -175,6 +210,7 @@ class QueryStore:
             self.checkpoints.insert_one({"_id": f"{generation}:{order_id}",
                 "generation": generation, "order_id": order_id,
                 "sources": sources, "processed_message_ids": meta["processed_message_ids"],
+                "saga_outcome": meta.get("saga_outcome"),
                 "revision": meta["revision"], "updated_at": meta["updated_at"]})
             count += 1
         if count != self.orders.count_documents({}):
@@ -205,6 +241,7 @@ class QueryStore:
                 view.update(aggregate.fields)
                 meta["source_versions"][name] = aggregate.source_version
             meta.update(processed_message_ids=doc["processed_message_ids"],
+                        saga_outcome=doc.get("saga_outcome"),
                         revision=doc["revision"], updated_at=doc["updated_at"])
             restored.append((view, meta, doc["sources"]))
         self.reset()

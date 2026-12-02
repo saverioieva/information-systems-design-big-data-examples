@@ -62,15 +62,25 @@ async def find_order_by_composition(order_id: str):
 
 
 @router.get("/find-order/{order_id}/cqrs")
-def find_order_by_cqrs(order_id: str, request: Request, event_id: str | None = None):
+def find_order_by_cqrs(order_id: str, request: Request, event_id: str | None = None,
+                       saga_token: str | None = None):
     """Local snapshot-consistent MongoDB read; no source API calls."""
     start = time.perf_counter()
+    if saga_token is not None and not saga_token.strip():
+        raise HTTPException(status_code=422, detail="saga_token must be a nonempty ID")
+    requirements = {}
+    if event_id is not None:
+        requirements["event_id"] = event_id
+    if saga_token is not None:
+        requirements["saga_token"] = saga_token
     try:
-        view = (request.app.state.query_store.find_order(order_id, event_id=event_id)
-                if event_id is not None else request.app.state.query_store.find_order(order_id))
-    except ProjectionNotReady:
-        raise HTTPException(status_code=409, detail={"code": "PROJECTION_NOT_READY",
-            "event_id": event_id, "retryable": True}) from None
+        view = request.app.state.query_store.find_order(order_id, **requirements)
+    except ProjectionNotReady as exc:
+        detail = {"code": "PROJECTION_NOT_READY", "event_id": event_id, "retryable": True}
+        if saga_token is not None:
+            detail.update(saga_token=saga_token, missing_event_ids=exc.missing_event_ids,
+                          saga_outcome_pending=exc.saga_outcome_pending)
+        raise HTTPException(status_code=409, detail=detail) from None
     if view is None:
         raise HTTPException(status_code=404, detail="Projection not built yet or order not found")
     return {**view, "strategy": "CQRS_PROJECTION", "queried_services": [],

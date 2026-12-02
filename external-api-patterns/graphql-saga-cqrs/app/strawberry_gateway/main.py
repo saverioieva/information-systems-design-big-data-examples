@@ -31,6 +31,7 @@ class SagaState:
     version: int
     step: str
     pivot_passed: bool
+    saga_token: Optional[strawberry.ID] = None
 
 @strawberry.type
 class SourceVersion:
@@ -47,6 +48,7 @@ class Order:
     version: int
     items: list[OrderItem]
     event_id: Optional[strawberry.ID] = None
+    saga_token: Optional[strawberry.ID] = None
 
     @strawberry.field
     async def payment(self) -> Optional[ServiceState]:
@@ -64,7 +66,8 @@ class Order:
     async def saga(self) -> Optional[SagaState]:
         data = await proxy.saga(self.order_id)
         return None if data is None else SagaState(status=data["status"], version=data["version"],
-                                                   step=data["step"], pivot_passed=data["pivotPassed"])
+                                                   step=data["step"], pivot_passed=data["pivotPassed"],
+                                                   saga_token=data.get("sagaToken"))
 
 @strawberry.type
 class OrderView:
@@ -86,7 +89,7 @@ def to_order(data):
     return Order(order_id=data["orderId"], consumer_id=data["consumerId"],
                  restaurant_id=data["restaurantId"], total=data["total"],
                  status=data["status"], version=data["version"], event_id=data.get("eventId"),
-                 items=[OrderItem(menu_item_id=i["menuItemId"], name=i["name"],
+                 saga_token=data.get("sagaToken"), items=[OrderItem(menu_item_id=i["menuItemId"], name=i["name"],
                                   price=i["price"], quantity=i["quantity"]) for i in data["items"]])
 
 
@@ -101,8 +104,9 @@ class Query:
         return to_order(await proxy.order(order_id))
 
     @strawberry.field
-    async def order_view(self, order_id: strawberry.ID, event_id: Optional[strawberry.ID] = None) -> Optional[OrderView]:
-        data = await proxy.order_view(order_id, event_id)
+    async def order_view(self, order_id: strawberry.ID, event_id: Optional[strawberry.ID] = None,
+                         saga_token: Optional[strawberry.ID] = None) -> Optional[OrderView]:
+        data = await proxy.order_view(order_id, event_id, saga_token)
         if data is None:
             return None
         return OrderView(order_id=data["orderId"], consumer_id=data["consumerId"],

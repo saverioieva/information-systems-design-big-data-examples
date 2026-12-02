@@ -43,11 +43,26 @@ def test_atomic_recorder_and_duplicate_delivery():
                 assert conn.execute("SELECT count(*) FROM inbox").fetchone()[0] == 2
                 assert conn.execute("SELECT count(*) FROM outbox").fetchone()[0] == 2
                 assert conn.execute("SELECT count(*) FROM labapplication_events").fetchone()[0] == 1
+                envelope = conn.execute("SELECT payload FROM outbox WHERE routing_key='reply.delivery.created'").fetchone()[0]
+                integration = conn.execute("SELECT message_id::text FROM outbox WHERE routing_key='integration.delivery.created'").fetchone()[0]
+                assert envelope["data"]["integration_event_ids"] == [integration]
             next_args = dict(args, message_id=None, decide=lambda _: Decision(events=[("DeliveryStarted", {"order_id": oid})]))
             assert store.execute(**next_args)[0]["version"] == 2
             with store.connection() as conn:
                 assert conn.execute("SELECT count(*) FROM labapplication_snapshots").fetchone()[0] == 1
             assert store.read("delivery", oid)[0]["status"] == "STARTED"
+            # The public token is the actual persisted OrderCreated Event ID,
+            # not the UUID of a notification or a separately generated Saga ID.
+            from app.order.application import create_order
+            created = create_order(store, {"consumer_id": "c", "restaurant_id": "r",
+                "items": [{"menu_item_id": "pizza", "name": "Pizza", "price": 18, "quantity": 1}]})
+            token = created["event_id"]
+            assert created["saga_token"] == token
+            with store.connection() as conn:
+                notice = conn.execute("SELECT payload FROM outbox WHERE routing_key='order.created'").fetchone()[0]
+                event = conn.execute("SELECT message_id::text FROM outbox WHERE routing_key='integration.order.created'").fetchone()[0]
+            assert event == token == notice["saga_id"]
+            assert notice["data"]["integration_event_ids"] == [token]
         finally:
             store.close()
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))

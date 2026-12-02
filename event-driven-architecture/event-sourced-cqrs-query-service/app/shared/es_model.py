@@ -57,6 +57,8 @@ class LabAggregate(Aggregate):
             "type": event_type, "data": payload, "version": 1,
         })
         self.state["event_id"] = event_id
+        if role == "order" and event_type == "OrderCreated":
+            self.state["saga_token"] = event_id
 
     @classmethod
     def first(cls, stream, aggregate_type, role, kind, payload, event_id=None):

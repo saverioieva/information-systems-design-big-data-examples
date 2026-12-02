@@ -7,7 +7,7 @@ The use case is the **same `findOrder(orderId)` query**, implemented in two ways
 1. **API Composition**: the external History Service calls the internal Order, Accounting, Kitchen and Delivery REST APIs **on every request**. Those calls are affected by network latency, timeouts, partial outages and mixed-time snapshots; we recap circuit breakers and other mitigation approaches rather than reimplementing them.
 2. **CQRS**: the History Service reads **one local materialized business view** and its metadata in a snapshot-consistent MongoDB transaction, asynchronously maintained from Kafka events. It is independent of source-service availability at query time, but may lag behind the authoritative events.
 
-The MongoDB projection stores **current query state**, not an event log. This is a simplified Order History Service inspired by the query-only service discussed in *Microservices Patterns* (Richardson): its sources are Order, Accounting, Kitchen and Delivery. The Saga Orchestrator owns its own stream but does not publish query-side Integration Events.
+The MongoDB projection stores **current query state**, not an event log. This is a simplified Order History Service inspired by the query-only service discussed in *Microservices Patterns* (Richardson): its sources are Order, Accounting, Kitchen and Delivery. The Saga Orchestrator owns its own stream and publishes terminal Saga outcome markers for consistency checks; it does not contribute business fields to the view.
 
 **CQRS does not require Event Sourcing, Kafka, MongoDB, or physically separate databases.** Those are deliberate design choices here to connect the chapter's Event Sourcing, event streaming, NoSQL and cross-service query topics.
 
@@ -54,6 +54,7 @@ flowchart TB
     Kitchen -.->|local Integration Outbox| Rabbit
     Rabbit <-->|Saga commands and replies| Delivery
     Delivery -.->|local Integration Outbox| Rabbit
+    Saga -.->|terminal Saga outcome Outbox| Rabbit
     Rabbit -->|durable integration queue| Bridge[RabbitMQ-to-Kafka Bridge]
     Bridge -->|key = order_id| Kafka[(Kafka: orders.integration)]
     Kafka -->|group = order-history-view| History
@@ -64,7 +65,7 @@ There are **six physically separate databases**: five PostgreSQL instances with 
 ### Why use RabbitMQ and Kafka together?
 
 - **RabbitMQ** retains the preceding **Saga Orchestration** of durable **commands and replies** (not choreography).
-- Every participant appends its domain events and its outgoing Integration Event into the **same local PostgreSQL transaction** (Outbox pattern).
+- Every participant appends its domain events and its outgoing Integration Event into the **same local PostgreSQL transaction** (Outbox pattern). The orchestrator uses the same mechanism for its terminal Saga outcome marker.
 - The existing Outbox relays publish those selected notifications to RabbitMQ. A **durable bridge queue** receives only `integration.#` messages; the bridge publishes each record to Kafka with **`key=order_id`** and acknowledges RabbitMQ **only after Kafka delivery confirmation**.
 - **Kafka** retains records in the `orders.integration` topic (3 partitions). The History Service is a separate consumer group, `order-history-view`, and explicitly commits partition offsets **only after the MongoDB projection update succeeds**.
 - Crash/retry can still cause **duplicate Kafka records**: the History projection uses message IDs to ignore duplicates and per-source stream versions to reject stale **state** updates, atomically across the three live MongoDB collections in one local transaction. Producer idempotence alone does not provide end-to-end exactly-once semantics.
@@ -224,7 +225,7 @@ SELECT routing_key, payload, published_at FROM outbox
 ORDER BY outbox_id DESC LIMIT 30;
 ```
 
-The participant Integration Events are stored in their Outboxes, then published to RabbitMQ and forwarded by the bridge. In Kafka UI (<http://localhost:8087>), select topic `orders.integration`, open Messages, and filter by the UUID key. Observe the business facts, source versions and offsets. These are Integration Events, not Saga commands or the orchestrator's events.
+The participant Integration Events are stored in their Outboxes, then published to RabbitMQ and forwarded by the bridge. In Kafka UI (<http://localhost:8087>), select topic `orders.integration`, open Messages, and filter by the UUID key. Observe the business facts, source versions and offsets. These are public Integration Events, including the terminal Saga outcome marker, not Saga commands, replies or the orchestrator's private Domain Events.
 
 ### Browse the CQRS read model using Mongo Express
 
@@ -354,7 +355,7 @@ This **stops the Kafka consumer**, clears **only** MongoDB's three live derived 
 
 **Critical limitation:** Kafka retention is finite unless configured otherwise. Replaying from the earliest *retained* Kafka offset can reconstruct a complete view only while the required Integration Event history is still available. A production rebuild needs a retained authoritative event archive, a durable source replay mechanism, or a coordinated snapshot/backfill strategy. This differs from the local authoritative Event Store replay demonstrated in the Event-Sourced Orders lab.
 
-## Exact-event consistency tokens (read-your-writes)
+## Optional consistency tokens: a command versus a completed Saga
 
 The command returns `event_id`, the UUID of its committed Domain Event. The same UUID becomes `message_id` in the Integration Event. A no-op retry returns the latest existing event ID, not an invented event. The query checks the marker and the view within a **single snapshot-consistent MongoDB transaction**.
 
@@ -368,7 +369,71 @@ The automated demo pauses and resumes only `stream-bridge`, not the Query API. T
 {"detail": {"code": "PROJECTION_NOT_READY", "event_id": "<EVENT_ID>", "retryable": true}}
 ```
 
-Without a token the original eventually consistent semantics remain (404 if no view, possibly stale 200 otherwise). A token proves only that the specified event for that order has been incorporated; it does not wait for Saga completion, unrelated events or a globally consistent snapshot. Unknown/mismatched IDs also return 409; clients should bound their retries. In Kafka UI compare the token with the Integration Event `message_id`. In Mongo Express inspect `projection_metadata.processed_message_ids`.
+Without a token the original eventually consistent semantics remain (404 if no view, possibly stale 200 otherwise). An exact-event token proves only that the specified event for that order has been incorporated; it does not wait for Saga completion, unrelated events or a globally consistent snapshot. Unknown/mismatched IDs also return 409; clients should bound their retries. In Kafka UI compare the token with the Integration Event `message_id`. In Mongo Express inspect `projection_metadata.processed_message_ids`.
+
+### Saga consistency token (all effects of the terminal workflow)
+
+Saga completion and projection catch-up are independent asynchronous milestones. `POST /orders` returns both optional query tokens immediately, for example (IDs abbreviated for readability):
+
+```json
+{"order_id": "ORDER_ID", "status": "PENDING", "event_id": "E1", "saga_token": "E1"}
+```
+
+This lab uses the actual `OrderCreated` Event ID as the Saga's correlation ID (`saga_id` in command/reply envelopes) and as its public consistency token. This is a convention, not a universal Saga requirement: one order creation starts exactly one Create Order Saga. No additional public UUID is generated. The orchestrator's internal event-stream lookup remains `saga:<order_id>`; it is not the correlation ID. Subsequent order and delivery events have their own distinct Event IDs. The order's original `saga_token` remains stable after updates.
+
+| Query arguments (both optional) | Guarantee |
+|---|---|
+| Neither | Ordinary eventually consistent read; no freshness requirement. |
+| `event_id` | The single requested Integration Event has been incorporated. |
+| `saga_token` | A terminal outcome and every required Integration Event of that Saga have been incorporated. |
+| Both | Both guarantees must hold. |
+
+Although `event_id` and `saga_token` have the same value in the creation response, they express different requirements. No orchestrator polling is required to obtain or use the Saga token. Immediately use either scalar in History Swagger (<http://localhost:8215/docs>) or HTTP:
+
+```bash
+# Ordinary read
+curl 'http://localhost:8215/find-order/ORDER_ID/cqrs'
+# Read after OrderCreated
+curl 'http://localhost:8215/find-order/ORDER_ID/cqrs?event_id=E1'
+# Read after the entire Saga (same creation ID, different parameter)
+curl 'http://localhost:8215/find-order/ORDER_ID/cqrs?saga_token=E1'
+# Require both Saga completion and a later Delivery transition
+curl 'http://localhost:8215/find-order/ORDER_ID/cqrs?saga_token=E1&event_id=LATER_EVENT_ID'
+```
+
+The orchestrator records the actual Integration Event IDs reported by the Order creation notification and every accepted participant reply. It persists them in `SagaOrchestratorCreated` and `SagaReplyReceived`. On `SagaCompleted` or `SagaCompensated`, it writes a terminal Integration Event (`integration.saga.completed` or `integration.saga.compensated`) to its Transactional Outbox in the same PostgreSQL transaction as the terminal domain event. The RabbitMQ-to-Kafka bridge delivers that marker to the Query Event Handler using the existing `integration.#` binding. For a successful Saga, the marker looks like this (IDs abbreviated):
+
+```json
+{
+  "message_id": "TERMINAL_MESSAGE_ID",
+  "type": "integration.saga.completed",
+  "source": "saga",
+  "order_id": "ORDER_ID",
+  "saga_id": "E1",
+  "data": {
+    "saga_token": "E1",
+    "status": "COMPLETED",
+    "required_event_ids": ["E1", "E2", "E3", "E4", "E5", "E6", "E7"]
+  }
+}
+```
+
+The seven IDs correspond to OrderCreated, AccountValidated, TicketCreated, AccountAuthorized, TicketApproved, OrderApproved and DeliveryCreated. A compensated Saga includes only the events that actually occurred, including rejection and compensation. The terminal message's own ID is separate from the creation ID. The required IDs are server-side metadata, not client-supplied input; receipt of the terminal marker alone does not establish projection readiness.
+
+The Query Event Handler stores the marker in `projection_metadata.saga_outcome`, atomically with processing metadata. It tests the requested token against this marker and checks that every required ID appears in `processed_message_ids`, even if the marker arrived before participant events. It reads the view and metadata within one MongoDB snapshot transaction, without synchronous requests to the orchestrator or other services. Full replay and checkpoint rebuild both preserve this guarantee. `order_history` remains business-only, and the marker is not a fifth source aggregate or a source snapshot.
+
+When the terminal marker has not yet been observed, the Saga-token query returns HTTP 409, `PROJECTION_NOT_READY`, `retryable: true`, and `saga_outcome_pending: true`. When the marker is present but some required events are missing, `saga_outcome_pending` is false and `missing_event_ids` identifies the missing events. A token for another order cannot satisfy the check. Retry the identical query with bounded retries; there is no need to change the token. An optional `GET /sagas/{order_id}` (Orchestrator Swagger: <http://localhost:8214/docs>) still exposes authoritative workflow status, the stable token, and the accumulated IDs for inspection, not as a prerequisite to the CQRS query.
+
+Both tokens are lower bounds on consistency, not authorization credentials or historical snapshots. The Saga token covers Delivery creation but not the independent DeliveryStarted/DeliveryCompleted events; use their own Event IDs for those later commands. An empty Saga token is invalid.
+
+```bash
+make demo-saga-consistency-token
+```
+
+The demo pauses Delivery, creates an order and uses the two IDs returned by that very response: the exact-event query succeeds while the Saga-token query returns 409. It stops the bridge, restarts Delivery and verifies authoritative Saga completion for demonstration purposes only. The Saga-token query still returns 409 while the bridge is stopped. After the bridge resumes, the same Saga token succeeds once the terminal marker and all required business events have been incorporated. `make demo-consistency-token` separately demonstrates the single-event case.
+
+**Upgrade:** the previous array-shaped Saga token contract is replaced by a scalar ID, and old terminal workflows have no new outcome marker. Run `make reset` then `make up` before using this revision (reset deletes all local project volumes; no migration is provided). The GraphQL capstone uses this exact backend and requires its own reset when upgrading.
+
 
 ## Query-side aggregate snapshots and incremental rebuild
 
@@ -386,10 +451,10 @@ The demo creates an approved order, captures an offline checkpoint, starts and c
 |---|---|
 | `order_history` | Clean denormalized business view, keyed by order UUID. |
 | `aggregate_snapshots` | Latest periodic `eventsourcing` snapshot per source, grouped by order UUID under `sources`. |
-| `projection_metadata` | Source versions, processed message IDs, bounded pending observations, revision and update time, keyed by order UUID. |
+| `projection_metadata` | Source versions, processed message IDs, terminal Saga outcome, bounded pending observations, revision and update time, keyed by order UUID. |
 | `projection_checkpoints` | Active manifest (`_id: "active"`) with Kafka offsets and one saved snapshot document per order in the active generation. |
 
-Use `make inspect-query`, `make inspect-query-metadata` and `make inspect-query-snapshots` to inspect these responsibilities separately. `make test-mongo` runs the real replica-set integration tests against disposable databases, including rollback, periodic snapshot/tail replay, deduplication and exact-event consistency. Ordinary `make test` skips those integration tests unless `TEST_MONGODB_URI` is supplied.
+Use `make inspect-query`, `make inspect-query-metadata` and `make inspect-query-snapshots` to inspect these responsibilities separately. `make test-mongo` runs the real replica-set integration tests against disposable databases, including rollback, periodic snapshot/tail replay, deduplication, exact-event consistency, and terminal Saga consistency with out-of-order marker delivery. Ordinary `make test` skips those integration tests unless `TEST_MONGODB_URI` is supplied.
 
 `make snapshot-projection` stops History briefly, forces fresh checkpoint snapshots (including pending observations) and saves the committed next offsets, then resumes History. `make rebuild-from-snapshots` stops History, validates the checkpoint and Kafka retention, reconstructs the derived view, resets offsets to the checkpoint positions and restarts History to consume the tail. It compares the last demo order against live services. A record applied before shutdown but not committed can be replayed safely because the snapshot also preserves exact message IDs. If restore fails, History is intentionally left stopped; rerun the restore or perform a full replay only if all required Kafka records remain. Never manually reset offsets while the consumer is running. This is a coordinated offline teaching checkpoint, not a distributed atomic backup or an online projection migration; large deployments need streaming/batched checkpoints and retention planning.
 
@@ -430,4 +495,4 @@ Use `make inspect-query`, `make inspect-query-metadata` and `make inspect-query-
 The Saga state machine belongs to `app/orchestrator/application.py`.
 The independent query-side projection, Kafka consumer, snapshot logic and query HTTP adapter live under `app/query/`; the RabbitMQ-to-Kafka bridge lives under `app/stream_bridge/`.
 
-The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. The MongoDB collection layout changed in this revision: run `make reset` once before starting it with old volumes. No migration is implemented.
+The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names and environment variables are unchanged; the Saga-token API now uses a scalar and the orchestrator emits a terminal Integration Event. Rebuild images after updating the source. The MongoDB collection layout changed in this revision: run `make reset` once before starting it with old volumes. No migration is implemented.

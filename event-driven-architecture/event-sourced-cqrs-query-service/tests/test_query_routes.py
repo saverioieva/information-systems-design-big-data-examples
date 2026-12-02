@@ -87,3 +87,31 @@ def test_live_projection_reset_is_rejected(monkeypatch):
         query_api.reset_projection(None)
     assert exc.value.status_code == 409
     assert "make rebuild-projection" in exc.value.detail
+
+
+def test_saga_token_query_reports_missing_ids_and_accepts_both():
+    from app.query.projection_rules import require_events
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    class StubReadDB:
+        processed = ["create"]
+        outcome = None
+        def find_order(self, oid, event_id=None, saga_token=None):
+            require_events(self.processed, event_id, saga_token, self.outcome)
+            return {"order_id": oid, "order_status": "PENDING"}
+    app = FastAPI()
+    app.include_router(query_api.router)
+    db = app.state.query_store = StubReadDB()
+    client = TestClient(app)
+    url = "/find-order/o1/cqrs"
+    assert client.get(url).status_code == 200
+    assert client.get(url, params={"event_id": "create"}).status_code == 200
+    result = client.get(url, params={"saga_token": "create"})
+    assert result.status_code == 409 and result.json()["detail"]["saga_outcome_pending"]
+    db.outcome = {"saga_token": "create", "status": "COMPLETED", "required_event_ids": ["create", "approve"]}
+    result = client.get(url, params={"event_id": "create", "saga_token": "create"})
+    assert result.status_code == 409
+    assert result.json()["detail"]["missing_event_ids"] == ["approve"]
+    db.processed.append("approve")
+    assert client.get(url, params={"saga_token": "create"}).status_code == 200
+    assert client.get(url, params={"saga_token": ""}).status_code == 422

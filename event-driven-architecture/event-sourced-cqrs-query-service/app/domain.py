@@ -54,6 +54,10 @@ def evolve(role: str, history: list[dict[str, Any]]) -> dict[str, Any]:
     state: dict[str, Any] = {"exists": False, "version": 0}
     for record in history:
         state = apply(role, state, record)
+        if "event_id" in record:
+            state["event_id"] = record["event_id"]
+            if role == "order" and record["type"] == "OrderCreated":
+                state["saga_token"] = record["event_id"]
     return state
 
 def process(command: DomainCommand, state: dict[str, Any]) -> Decision:

@@ -20,7 +20,7 @@ from eventsourcing.application import AggregateNotFoundError
 from eventsourcing.postgres import PostgresApplicationRecorder
 from eventsourcing.persistence import IntegrityError
 
-from app.shared.contracts import Decision, integration_message
+from app.shared.contracts import Decision, integration_message, attach_consistency_ids
 from app.shared.es_model import LabAggregate, LabApplication, originator_id
 
 log = logging.getLogger(__name__)
@@ -187,6 +187,7 @@ class EventStore:
                 integration = integration_message(role, kind, aggregate_id, expected + i, eid, payload)
                 if integration is not None:
                     outgoing.append(integration)
+            attach_consistency_ids(decision.messages, outgoing, state.get("event_id"))
             outgoing.extend(decision.messages)
             # EventStore.put() invokes our recorder even with an empty event list.
             # Keep snapshotting outside the write transaction: snapshots are derived,

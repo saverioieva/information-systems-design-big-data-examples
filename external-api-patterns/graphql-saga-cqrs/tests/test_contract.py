@@ -35,7 +35,7 @@ def backend(monkeypatch):
                 assert json.loads(req.content)["reject_kitchen"] is True
                 assert json.loads(req.content)["reject_account"] is True
                 assert json.loads(req.content)["reject_payment"] is True
-                return httpx.Response(201, json={**ORDER, "status": "PENDING", "version": 1})
+                return httpx.Response(201, json={**ORDER, "status": "PENDING", "version": 1, "event_id": "e1", "saga_token": "e1"})
             return httpx.Response(200, json=ORDER)
         if role == "accounting":
             return httpx.Response(200, json={"status": "AUTHORIZED", "version": 2})
@@ -48,7 +48,7 @@ def backend(monkeypatch):
                 return httpx.Response(200, json={"status": "COMPLETED", "version": 3})
             return httpx.Response(200, json={"status": "CREATED", "version": 1})
         if role == "orchestrator":
-            return httpx.Response(200, json={"status": "COMPLETED", "version": 14, "step": "DONE", "pivot_passed": True})
+            return httpx.Response(200, json={"status": "COMPLETED", "version": 14, "step": "DONE", "pivot_passed": True, "saga_token": "e1"})
         if role == "history":
             return httpx.Response(200, json={"order_id": "o1", "consumer_id": "c", "restaurant_id": "r",
                  "total": 18.0, "order_status": "APPROVED", "payment_status": "AUTHORIZED",
@@ -84,9 +84,10 @@ def test_projection(execute, backend):
 
 def test_mutations(execute, backend):
     result = execute('''mutation {createOrder(consumerId:"c", restaurantId:"r", rejectKitchen:true, rejectAccount:true, rejectPayment:true,
-        items:[{menuItemId:"pizza",name:"Pizza",price:18,quantity:1}]){orderId status}}''')
+        items:[{menuItemId:"pizza",name:"Pizza",price:18,quantity:1}]){orderId status eventId sagaToken}}''')
     assert result.errors is None
     assert result.data["createOrder"]["status"] == "PENDING"
+    assert result.data["createOrder"]["eventId"] == result.data["createOrder"]["sagaToken"] == "e1"
     for op, status in [("startDelivery", "STARTED"), ("completeDelivery", "COMPLETED")]:
         result = execute(f'mutation {{{op}(orderId:"o1"){{status version}}}}')
         assert result.errors is None
@@ -137,3 +138,26 @@ def test_projection_token_error(execute, monkeypatch):
     assert result.data == {"orderView": None}
     assert result.errors[0].extensions["code"] == "PROJECTION_NOT_READY"
     assert result.errors[0].extensions["eventId"] == "e1"
+
+
+def test_saga_token_exposed(execute, backend):
+    result = execute('{order(orderId:"o1"){saga{status sagaToken}}}')
+    assert result.errors is None
+    assert result.data["order"]["saga"]["sagaToken"] == "e1"
+
+
+def test_combined_tokens_forwarded_and_missing_ids_exposed(execute, monkeypatch):
+    def respond(req):
+        assert req.url.host == "history"
+        assert req.url.params["event_id"] == "e1"
+        assert req.url.params["saga_token"] == "e1"
+        return httpx.Response(409, json={"detail": {"code": "PROJECTION_NOT_READY", "event_id": "e1",
+            "saga_token": "e1", "missing_event_ids": ["e2"], "retryable": True}})
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    result = execute('{orderView(orderId:"o1", eventId:"e1", sagaToken:"e1"){orderStatus}}')
+    assert result.data == {"orderView": None}
+    assert result.errors[0].extensions["missingEventIds"] == ["e2"]
+    assert result.errors[0].extensions["sagaToken"] == "e1"
+    result = execute('{orderView(orderId:"o1", sagaToken:""){orderStatus}}')
+    assert result.errors[0].extensions["code"] == "BAD_USER_INPUT"

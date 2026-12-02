@@ -6,6 +6,7 @@ from app.domain import (CreateDelivery, StartDelivery, CompleteDelivery, Validat
                         ApproveOrder, ApproveTicket, CreateTicket, RejectTicket, CancelOrder,
                         evolve, integration_message, stable_id, process)
 from app.handlers import create_order, handle_delivery
+from app.shared.contracts import attach_consistency_ids
 
 
 @dataclass
@@ -23,6 +24,8 @@ class MemoryStore:
         if message_id is not None and message_id in self.seen:
             return state, False
         decision = decide(state)
+        previous_id = stream[-1]["event_id"] if stream else None
+        integration_start = len(self.integration)
         for kind, data in decision.events:
             version = len(stream) + 1
             eid = stable_id(role, aggregate_id, str(version))
@@ -30,6 +33,7 @@ class MemoryStore:
             outgoing = integration_message(role, kind, aggregate_id, version, eid, data)
             if outgoing:
                 self.integration.append(outgoing)
+        attach_consistency_ids(decision.messages, self.integration[integration_start:], previous_id)
         self.outbox.extend(decision.messages)
         if message_id is not None:
             self.seen.add(message_id)
@@ -102,13 +106,17 @@ def destination(kind):
 
 def run(flags=None, pause_delivery=False):
     stores = {role: MemoryStore(role) for role in HANDLERS}
-    oid = create_order(stores["order"], order_payload(**(flags or {})))["order_id"]
+    created = create_order(stores["order"], order_payload(**(flags or {})))
+    oid = created["order_id"]
+    assert created["event_id"] == created["saga_token"] == stores["order"].integration[0]["message_id"]
     queue = list(stores["order"].outbox)
     trace = []
     while queue:
         assert len(trace) < 30, "Unexpected Saga command cycle"
         envelope = queue.pop(0)
         kind = envelope["type"]
+        if kind.startswith("integration.saga."):
+            continue  # consumed by the Query Service, not by a Saga participant
         role = destination(kind)
         if pause_delivery and role == "delivery":
             return stores, oid, trace, envelope
@@ -133,6 +141,18 @@ def test_saga_commands_follow_the_pivot(flags, commands, final, pivot):
     saga = stores["orchestrator"].state(f"saga:{oid}")
     assert saga["status"] == final and saga["pivot_passed"] is pivot
     assert saga["step"] == "DONE"
+    expected_ids = {ev["message_id"] for store in stores.values() for ev in store.integration}
+    token = stores["order"].integration[0]["message_id"]
+    assert saga["saga_token"] == token
+    assert set(saga["required_event_ids"]) == expected_ids
+    assert len(saga["required_event_ids"]) == len(expected_ids)
+    terminal = [m for m in stores["orchestrator"].outbox if m["type"].startswith("integration.saga.")]
+    assert len(terminal) == 1
+    assert terminal[0]["order_id"] == oid and terminal[0]["saga_id"] == token
+    assert terminal[0]["data"]["status"] == final
+    assert terminal[0]["data"]["saga_token"] == token
+    assert set(terminal[0]["data"]["required_event_ids"]) == expected_ids
+    assert all(m["saga_id"] == token for store in stores.values() for m in store.outbox)
     if pivot:
         assert stores["orchestrator"].kinds(f"saga:{oid}")[-1] == "SagaCompleted"
         assert saga["version"] == 14
@@ -146,6 +166,8 @@ def test_post_pivot_recovery_and_autonomous_delivery():
     waiting = orch.state(saga_id)
     assert waiting["status"] == "RUNNING" and waiting["step"] == "CREATING_DELIVERY"
     assert waiting["pivot_passed"] is True
+    assert waiting["saga_token"] == stores["order"].integration[0]["message_id"]
+    assert not any(m["type"].startswith("integration.saga.") for m in orch.outbox)
     assert stores["order"].state(oid)["status"] == "APPROVED"
     assert not stores["delivery"].state(oid)["exists"]
     # Unexpected delayed pre-pivot reply cannot move a post-pivot Saga backwards.
@@ -157,12 +179,17 @@ def test_post_pivot_recovery_and_autonomous_delivery():
     assert handle_delivery(orch, "orchestrator", reply)
     assert not handle_delivery(orch, "orchestrator", reply)
     assert orch.state(saga_id)["status"] == "COMPLETED"
+    token = orch.state(saga_id)["saga_token"]
+    required = orch.state(saga_id)["required_event_ids"]
+    assert set(required) == {ev["message_id"] for store in stores.values() for ev in store.integration}
     before = list(orch.histories[saga_id])
     for cmd in (StartDelivery(oid), CompleteDelivery(oid)):
         delivery.execute(role="delivery", aggregate_type="Delivery", aggregate_id=oid, message_id=None,
                          decide=lambda state: process(cmd, state))
     assert delivery.kinds(oid) == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
     assert before == orch.histories[saga_id]
+    assert orch.state(saga_id)["saga_token"] == token
+    assert all(ev["message_id"] not in required for ev in delivery.integration[1:])
 
 
 def test_default_reply_outbox_and_replay(monkeypatch):

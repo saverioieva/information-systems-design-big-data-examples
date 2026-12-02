@@ -48,3 +48,20 @@ def integration_message(role: str, event_type: str, order_id: str, version: int,
         return None
     return {"message_id": event_id, "type": route, "order_id": order_id,
             "source": role, "version": version, "data": event_data}
+
+
+def attach_consistency_ids(messages, integration_events, previous_event_id=None):
+    """Link Saga notifications/replies to actual Integration Events, not reply IDs.
+
+    Called after event IDs are allocated and before the atomic Outbox write.
+    An eventless repeat of an already satisfied participant command refers to
+    its existing event rather than inventing a new ID.
+    """
+    ids = [event["message_id"] for event in integration_events]
+    for msg in messages:
+        if msg["type"] == "order.created" or msg["type"].startswith("reply."):
+            msg["data"] = {**msg["data"], "integration_event_ids":
+                           list(ids or ([previous_event_id] if previous_event_id else []))}
+            if msg["type"] == "order.created" and ids:
+                # The actual OrderCreated event ID doubles as Saga correlation ID.
+                msg["saga_id"] = ids[0]

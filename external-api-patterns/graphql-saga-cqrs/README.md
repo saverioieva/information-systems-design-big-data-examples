@@ -170,7 +170,7 @@ After catch-up, expect `APPROVED`, `AUTHORIZED`, `APPROVED`, `CREATED`, `total: 
 
 The `orderView` resolver calls `GET /find-order/{id}/cqrs` in History only; the History Service reads MongoDB, not the other source APIs. Contrast this with `order` with nested fields. The same business information can be obtained via different backend read strategies.
 
-Open [Mongo Express](http://localhost:8187), select database `order_history`, collection `order_history` and open the document with the UUID as `_id`. Compare the current business fields with GraphQL. In `projection_metadata` find the same `_id` to inspect `source_versions`, `processed_message_ids`, and pending observations. In `aggregate_snapshots` inspect the local periodic snapshots under `sources`. `projection_checkpoints` holds the offline checkpoint generation and Kafka offsets. Use Adminer to inspect the authoritative streams, not to join databases. In Kafka UI, inspect the integration records keyed by that UUID and the `order-history-view` offsets. The Orchestrator's own events are not part of this read model.
+Open [Mongo Express](http://localhost:8187), select database `order_history`, collection `order_history` and open the document with the UUID as `_id`. Compare the current business fields with GraphQL. In `projection_metadata` find the same `_id` to inspect `source_versions`, `processed_message_ids`, and pending observations. In `aggregate_snapshots` inspect the local periodic snapshots under `sources`. `projection_checkpoints` holds the offline checkpoint generation and Kafka offsets. Use Adminer to inspect the authoritative streams, not to join databases. In Kafka UI, inspect the integration records keyed by that UUID and the `order-history-view` offsets. The orchestrator's private Domain Events are not copied into the read model; only its public terminal outcome marker is retained in `projection_metadata.saga_outcome`.
 
 You can compare the two REST strategies as well with History Swagger or `make demo-comparison` (creates another order).
 
@@ -288,7 +288,7 @@ The complete Chapter 5 walkthrough (Saga, Outbox, Delivery, projection replay) r
 Scope: localhost teaching stack, simple pricing and delivery states, no real payments/rider assignment, authentication, rate limiting, production tracing or subscriptions. Integration events are at-least-once and the read view is eventually consistent. Docker runtime behavior should be checked on the actual lab machine.
 
 
-## Event ID consistency tokens from the GraphQL GUI
+## Optional consistency tokens from the GraphQL GUI
 
 Open either Strawberry or Ariadne. To demonstrate a guaranteed lag while both gateways remain online, stop only the bridge in this lab's directory (`docker compose stop stream-bridge`). Execute:
 
@@ -296,7 +296,7 @@ Open either Strawberry or Ariadne. To demonstrate a guaranteed lag while both ga
 mutation {
   createOrder(consumerId:"consumer-101", restaurantId:"restaurant-4",
     items:[{menuItemId:"pizza", name:"Pizza", price:14, quantity:1}]) {
-    orderId status eventId
+    orderId status eventId sagaToken
   }
 }
 ```
@@ -316,6 +316,42 @@ query ViewAfterCommand($id: ID!, $token: ID!) {
 ```
 
 The nullable `orderView` field returns `null` with a GraphQL error whose `extensions.code` is `PROJECTION_NOT_READY`, `httpStatus` is `409` (the upstream REST status), and `retryable` is true. GraphQL execution normally returns an HTTP 200 envelope with an `errors` array. Run `docker compose start stream-bridge`, then execute the identical query until it succeeds. This checks only the requested event, not Saga completion. Use `orderView` without `eventId` for ordinary eventually consistent reads. `startDelivery` and `completeDelivery` also expose `eventId`; repeat the same experiment with a delivery transition if desired. See the backend README for the local snapshot and checkpoint rebuild demonstrations. The capstone exposes the same backend; neither gateway reads the MongoDB collections directly.
+
+### Read after the entire Saga
+
+Both tokens are returned by `createOrder`, so no extra request to the orchestrator is needed:
+
+```graphql
+mutation {
+  createOrder(consumerId:"consumer-101", restaurantId:"restaurant-4",
+    items:[{menuItemId:"pizza", name:"Pizza", price:14, quantity:1}]) {
+    orderId status eventId sagaToken
+  }
+}
+```
+
+The initial `eventId` and `sagaToken` have exactly the same value: the ID of `OrderCreated`, also used as the Saga correlation ID. This is a convention of the Create Order Saga, not a requirement for all Sagas. The token stays stable, while later commands have different Event IDs. Copy `orderId` and `sagaToken` from the **mutation response** into the variables panel:
+
+```graphql
+query ViewAfterSaga($id: ID!, $token: ID!) {
+  orderView(orderId: $id, sagaToken: $token) {
+    orderId orderStatus paymentStatus kitchenStatus deliveryStatus
+  }
+}
+```
+
+```json
+{"id":"<ORDER_ID>", "token":"<SAGA_TOKEN>"}
+```
+
+Both Strawberry (code-first) and Ariadne (schema-first) expose the same nullable arguments: `eventId: ID = null` and `sagaToken: ID = null`. Omit both for ordinary eventually consistent reads, use `eventId` for a single event, use `sagaToken` for the whole terminal Saga, or supply both for both guarantees. A terminal Saga may have succeeded (`COMPLETED`) or compensated (`COMPENSATED`); its effects must all be incorporated. The orchestrator publishes a terminal Integration Event carrying the required IDs; the Query Event Handler stores it in MongoDB metadata and checks the IDs locally. Clients do not supply lists of events and neither gateway calls the orchestrator for `orderView`.
+
+If the terminal marker has not arrived or some required events have not been incorporated, `orderView` is null with `extensions.code: PROJECTION_NOT_READY`, `retryable: true`, `httpStatus: 409`, `sagaToken`, `sagaOutcomePending` and `missingEventIds`. GraphQL normally returns an HTTP 200 envelope with errors; the underlying REST query returns 409. Retry the same query with bounded retries. An empty token is invalid. The nested `order { saga { status step pivotPassed sagaToken } }` selection remains useful to observe business workflow progress, but is not necessary for obtaining the token or requesting consistency.
+
+A terminal Saga status is not a projection-readiness guarantee by itself. The token is a lower bound, not a historical snapshot or a global consistency guarantee. It covers Delivery creation, not later autonomous delivery transitions; combine `sagaToken` with the Event ID from `startDelivery` or `completeDelivery` if needed. See [the CQRS README](../../event-driven-architecture/event-sourced-cqrs-query-service/README.md#saga-consistency-token-all-effects-of-the-terminal-workflow) for the terminal Integration Event and REST contract.
+
+Run `make demo-saga-consistency-token` from this capstone directory: the creation token returns 200 while the Saga token returns 409, then both return 200 after catch-up. The same behavior can be explored in either GraphQL IDE with the queries above. No extra services or database collections are introduced. **Run `make reset` and `make up` in this directory when upgrading from the old array-token version; reset deletes all local capstone volumes.**
+
 
 ## Application package layout
 

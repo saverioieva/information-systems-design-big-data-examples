@@ -40,4 +40,23 @@ def changes_for(kind: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 class ProjectionNotReady(Exception):
-    """The requested event has not yet been incorporated into this view."""
+    """The requested consistency boundary is not yet visible in this view."""
+
+    def __init__(self, event_id=None, *, missing_event_ids=None, saga_outcome_pending=False):
+        self.missing_event_ids = list(missing_event_ids if missing_event_ids is not None
+                                      else ([event_id] if event_id is not None else []))
+        self.saga_outcome_pending = saga_outcome_pending
+        super().__init__("Saga outcome not yet observed" if saga_outcome_pending else
+                         "Projection has not incorporated: " + ", ".join(self.missing_event_ids))
+
+
+def require_events(processed_ids, event_id=None, saga_token=None, saga_outcome=None):
+    """Require the exact event and/or the terminal outcome plus its full event set."""
+    required = [event_id] if event_id is not None else []
+    pending = saga_token is not None and (not saga_outcome or saga_outcome["saga_token"] != saga_token)
+    if saga_token is not None and not pending:
+        required.extend(saga_outcome["required_event_ids"])
+    seen = set(processed_ids)
+    missing = [eid for eid in dict.fromkeys(required) if eid not in seen]
+    if pending or missing:
+        raise ProjectionNotReady(missing_event_ids=missing, saga_outcome_pending=pending)

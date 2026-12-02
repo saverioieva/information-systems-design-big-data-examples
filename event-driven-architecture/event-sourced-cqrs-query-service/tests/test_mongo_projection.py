@@ -154,3 +154,64 @@ def test_transaction_rolls_back_all_three_live_collections(db, monkeypatch):
     assert db.metadata.count_documents({}) == 0
     assert db.snapshots.count_documents({}) == 0
     assert db.project(event("integration.delivery.created", "delivery", 1))
+
+
+
+@pytest.mark.parametrize("status,last_kind,last_source,last_version", [
+    ("COMPLETED", "integration.delivery.created", "delivery", 1),
+    ("COMPENSATED", "integration.order.cancelled", "order", 2),
+])
+def test_saga_token_checked_with_view_and_restored_checkpoint(db, status, last_kind, last_source, last_version):
+    from app.query.projection_rules import ProjectionNotReady
+    token = "order-1"
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("o-1", saga_token=token)
+    assert exc.value.saga_outcome_pending
+    db.project(event("integration.order.created", "order", 1, consumer_id="c", restaurant_id="r", total=18))
+    assert db.find_order("o-1", event_id=token)["order_status"] == "PENDING"
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("o-1", saga_token=token)
+    assert exc.value.saga_outcome_pending
+    # The terminal marker can arrive before the last business event.
+    last_id = f"{last_source}-{last_version}"
+    marker = {"type": "integration.saga." + status.lower(), "source": "saga",
+              "message_id": "terminal", "order_id": "o-1", "data": {
+                  "saga_token": token, "status": status, "required_event_ids": [token, last_id]}}
+    assert db.project(marker)
+    assert not db.project(marker)
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("o-1", saga_token=token)
+    assert not exc.value.saga_outcome_pending
+    assert exc.value.missing_event_ids == [last_id]
+    checkpoint = db.save_checkpoint("orders.integration", {"0": 2})
+    last = event(last_kind, last_source, last_version)
+    db.project(last)
+    assert db.find_order("o-1", event_id=token, saga_token=token)
+    db.restore_checkpoint(checkpoint)
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("o-1", saga_token=token)
+    assert exc.value.missing_event_ids == [last_id]
+    db.project(last)
+    assert db.find_order("o-1", saga_token=token)
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("different-order", saga_token=token)
+    assert exc.value.saga_outcome_pending
+
+
+def test_terminal_marker_before_any_business_event(db):
+    from app.query.projection_rules import ProjectionNotReady
+    marker = {"type": "integration.saga.compensated", "source": "saga", "message_id": "terminal",
+              "order_id": "o-1", "data": {"saga_token": "order-1", "status": "COMPENSATED",
+                  "required_event_ids": ["order-1", "order-2"]}}
+    assert db.project(marker)
+    assert db.find_order("o-1") is None
+    with pytest.raises(ProjectionNotReady) as exc:
+        db.find_order("o-1", saga_token="order-1")
+    assert exc.value.missing_event_ids == ["order-1", "order-2"]
+    checkpoint = db.save_checkpoint("orders.integration", {"0": 1})
+    db.restore_checkpoint(checkpoint)
+    assert db.find_order("o-1") is None
+    db.project(event("integration.order.cancelled", "order", 2))
+    db.project(event("integration.order.created", "order", 1, consumer_id="c", restaurant_id="r", total=18))
+    view = db.find_order("o-1", saga_token="order-1")
+    assert view["order_status"] == "CANCELLED" and view["consumer_id"] == "c"

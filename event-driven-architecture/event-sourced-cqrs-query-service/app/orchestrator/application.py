@@ -8,12 +8,15 @@ def advance_saga(incoming, state):
     if kind == "order.created":
         if state["exists"]:
             return result
-        ctx = incoming["data"]
-        result.events.append(("SagaOrchestratorCreated", {"order_id": oid, "context": ctx}))
+        ctx = {key: value for key, value in incoming["data"].items() if key != "integration_event_ids"}
+        result.events.append(("SagaOrchestratorCreated", {"order_id": oid, "context": ctx,
+                             "integration_event_ids": incoming["data"].get("integration_event_ids")}))
+        saga_id = (incoming["data"].get("integration_event_ids") or [None])[0]
         next_step, route, payload = "VALIDATING", "command.account.validate", ctx
     else:
         if state.get("status") != "RUNNING":
             return result
+        saga_id = state.get("saga_token")
         ctx = state["context"]
         transitions = {
             ("VALIDATING", "reply.account.validated"): ("CREATING_TICKET", "command.kitchen.create", ctx),
@@ -28,14 +31,25 @@ def advance_saga(incoming, state):
         }
         key = (state.get("step"), kind)
         if key in (("CREATING_DELIVERY", "reply.delivery.created"), ("CANCELLING", "reply.order.cancelled")):
-            result.events.extend([("SagaReplyReceived", {"reply_type": kind}),
+            result.events.extend([("SagaReplyReceived", {"reply_type": kind, "integration_event_ids": incoming["data"].get("integration_event_ids")}),
                 ("SagaCompleted" if kind == "reply.delivery.created" else "SagaCompensated", {"order_id": oid})])
+            # Terminal notification and Saga state commit in the same Outbox transaction.
+            previous = state.get("required_event_ids")
+            received = incoming["data"].get("integration_event_ids")
+            if saga_id and previous and received:
+                outcome = "COMPLETED" if kind == "reply.delivery.created" else "COMPENSATED"
+                terminal = message("integration.saga." + outcome.lower(), oid,
+                                   {"saga_token": saga_id, "status": outcome,
+                                    "required_event_ids": list(dict.fromkeys(previous + received))},
+                                   saga_id=saga_id)
+                terminal["source"] = "saga"
+                result.messages.append(terminal)
             return result
         if key not in transitions:
             return result
         next_step, route, payload = transitions[key]
-        result.events.append(("SagaReplyReceived", {"reply_type": kind}))
-    cmd = message(route, oid, payload, saga_id=f"saga:{oid}")
+        result.events.append(("SagaReplyReceived", {"reply_type": kind, "integration_event_ids": incoming["data"].get("integration_event_ids")}))
+    cmd = message(route, oid, payload, saga_id=saga_id or f"saga:{oid}")
     result.events.append(("SagaCommandRequested", {"step": next_step, "command_type": route, "message_id": cmd["message_id"]}))
     result.messages.append(cmd)
     return result

@@ -2,7 +2,7 @@
 type OrderItem { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
 input OrderItemInput { menuItemId: String!, name: String!, price: Float!, quantity: Int! }
 type ServiceState { status: String!, version: Int!, eventId: ID }
-type SagaState { status: String!, version: Int!, step: String!, pivotPassed: Boolean! }
+type SagaState { status: String!, version: Int!, step: String!, pivotPassed: Boolean!, sagaToken: ID }
 type SourceVersion { source: String!, version: Int! }
 type Order {
   orderId: ID!
@@ -12,6 +12,7 @@ type Order {
   status: String!
   version: Int!
   eventId: ID
+  sagaToken: ID
   items: [OrderItem!]!
   payment: ServiceState
   kitchen: ServiceState
@@ -32,7 +33,7 @@ type OrderView {
 }
 type Query {
   order(orderId: ID!): Order
-  orderView(orderId: ID!, eventId: ID = null): OrderView
+  orderView(orderId: ID!, eventId: ID = null, sagaToken: ID = null): OrderView
 }
 type Mutation {
   createOrder(consumerId: String!, restaurantId: String!, items: [OrderItemInput!]!, rejectKitchen: Boolean! = false, rejectAccount: Boolean! = false, rejectPayment: Boolean! = false): Order!

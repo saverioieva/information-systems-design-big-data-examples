@@ -36,3 +36,19 @@ def test_previous_projection_snapshot_topic_resolves():
     from eventsourcing.utils import resolve_topic
     from app.query.projection_snapshot import SourceProjection
     assert resolve_topic("lab.projection_snapshot:SourceProjection") is SourceProjection
+
+
+def test_creation_token_survives_order_updates_and_snapshot():
+    oid = str(uuid4())
+    app = LabApplication(env={"PERSISTENCE_MODULE": "eventsourcing.popo"})
+    try:
+        aggregate = LabAggregate.first(oid, "Order", "order", "OrderCreated", {
+            "order_id": oid, "consumer_id": "c", "restaurant_id": "r", "total": 18})
+        token = aggregate.state["event_id"]
+        assert aggregate.state["saga_token"] == token
+        aggregate.append("OrderApproved", {"order_id": oid})
+        app.save(aggregate)
+        state = app.repository.get(aggregate.id).state
+        assert state["saga_token"] == token and state["event_id"] != token
+    finally:
+        app.close()

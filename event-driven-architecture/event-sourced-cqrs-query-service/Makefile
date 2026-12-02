@@ -153,3 +153,15 @@ inspect-query-snapshots:
 # Real replica-set transactions, using a fresh disposable database per test.
 test-mongo:
 	docker compose run --rm --build --no-deps -e 'TEST_MONGODB_URI=mongodb://history-db:27017/?replicaSet=rs0&directConnection=true' --entrypoint python unit-tests -m pytest -q tests/test_mongo_projection.py
+
+# Observe a completed Saga with a stale projection, then catch up using the same token.
+.PHONY: demo-saga-consistency-token
+demo-saga-consistency-token:
+	@set -e; trap 'docker compose start stream-bridge delivery >/dev/null' EXIT; \
+	 docker compose stop delivery; \
+	 docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.saga_consistency_token before-delivery; \
+	 docker compose stop stream-bridge; \
+	 docker compose start delivery; \
+	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.saga_consistency_token stale; \
+	 docker compose start stream-bridge; \
+	 docker compose run --rm --no-deps --entrypoint python demo -m scripts.saga_consistency_token ready

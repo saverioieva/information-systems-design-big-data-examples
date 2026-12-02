@@ -9,4 +9,5 @@ router = APIRouter()
 def saga(order_id: str):
     if ROLE != "orchestrator":
         raise HTTPException(status_code=404)
-    return _get("orchestrator", f"saga:{order_id}")[0]
+    state = _get("orchestrator", f"saga:{order_id}")[0]
+    return {**state, "saga_token": state.get("saga_token")}
