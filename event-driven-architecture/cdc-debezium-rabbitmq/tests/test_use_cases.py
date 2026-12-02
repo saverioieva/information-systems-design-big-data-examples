@@ -1,5 +1,5 @@
 import unittest
-from app.application.order_service import OrderService
+from app.order.application.order_service import OrderService
 
 
 class FakeStore:

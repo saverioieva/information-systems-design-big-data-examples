@@ -9,8 +9,8 @@ import time
 import httpx
 import pika
 
-from lab.domain import message
-from lab.messaging import EXCHANGE
+from app.domain import message
+from app.shared.messaging import EXCHANGE
 
 URLS = {
     "order": os.getenv("ORDER_URL", "http://order:8000"),

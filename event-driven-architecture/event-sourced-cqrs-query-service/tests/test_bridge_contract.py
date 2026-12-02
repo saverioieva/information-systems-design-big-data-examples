@@ -1,6 +1,6 @@
 """Verifies the Kafka stream contract without starting a broker."""
 
-from lab.stream_bridge import publish_and_wait
+from app.stream_bridge.main import publish_and_wait
 
 
 class FakeKafkaRecord:

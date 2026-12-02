@@ -4,9 +4,9 @@ import json
 from graphql import graphql
 import httpx
 import pytest
-import ariadne_gateway
-import strawberry_gateway
-import proxy
+from app.ariadne_gateway import main as ariadne_gateway
+from app.strawberry_gateway import main as strawberry_gateway
+from app.shared import proxy
 
 
 @pytest.fixture(params=["strawberry", "ariadne"])

@@ -181,9 +181,9 @@ ORDER BY outbox_id DESC LIMIT 30;
 
 ## Framework-backed Event Store and atomic messaging
 
-[`lab/es_model.py`](lab/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in `domain.py`; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
+[`app/shared/es_model.py`](app/shared/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in the service-owned `app/<service>/domain.py` modules; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
 
-[`lab/storage.py`](lab/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
+[`app/shared/storage.py`](app/shared/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
 
 In Adminer, **`labapplication_events`** is the authoritative table (`originator_id`, `originator_version`, `topic`, `state`, `notification_id`); **`labapplication_snapshots`** contains framework snapshots. The read-only SQL views `events` and `aggregate_heads` expose the business `event_type`, `payload` and current version for existing inspection commands. They are not duplicate stores or mutable tables. `topic` identifies the Python event class (`Created` / `Changed`); `event_type` identifies the business fact. `event_id` identifies a particular event; `originator_id` identifies its aggregate. Business UUIDs are used directly; the Saga's logical key `saga:<order-id>` maps to a deterministic UUID.
 
@@ -222,12 +222,12 @@ The Saga chooses commands, but does not write another Aggregate's events. Each p
 
 | Code | Responsibility |
 |---|---|
-| [`lab/domain.py`](lab/domain.py) | Typed local commands, domain decisions and event replay |
-| [`lab/saga_handlers.py`](lab/saga_handlers.py) | Order, Accounting, Kitchen and Delivery participant adapters; orchestrator adapter |
-| [`lab/orchestration.py`](lab/orchestration.py) | Persisted workflow, next command, pivot and compensation decisions |
-| [`lab/application.py`](lab/application.py) | Application service, default Outbox reply or optional pseudo-event |
-| [`lab/storage.py`](lab/storage.py) | Atomic local events, Inbox and Outbox, concurrency and pseudo-event checkpoint |
-| [`lab/messaging.py`](lab/messaging.py) | Durable queues, publisher confirms and retry/redelivery |
+| `app/<service>/domain.py`, [`app/domain.py`](app/domain.py) | Local domain decisions and event replay; composition dispatch |
+| `app/<service>/adapters/messaging.py`, [`app/saga_handlers.py`](app/saga_handlers.py) | Participant and orchestrator adapters; handler registry |
+| [`app/orchestrator/application.py`](app/orchestrator/application.py) | Persisted workflow, next command, pivot and compensation decisions |
+| [`app/shared/application.py`](app/shared/application.py) | Application service, default Outbox reply or optional pseudo-event |
+| [`app/shared/storage.py`](app/shared/storage.py) | Atomic local events, Inbox and Outbox, concurrency and pseudo-event checkpoint |
+| [`app/shared/messaging.py`](app/shared/messaging.py) | Durable queues, publisher confirms and retry/redelivery |
 | [`scripts/demo.py`](scripts/demo.py) | Runnable business and failure scenarios |
 
 ## Optional slide 28 demo: Saga replies as Event Store pseudo-events
@@ -340,7 +340,7 @@ You should find **five events** for the example Order (versions `1` through `5`)
 
 ### Read the code and understand failure semantics
 
-The toggle lives in [`lab/application.py`](lab/application.py): `SAGA_REPLY_MODE=outbox` (default) appends `decision.messages`; `SAGA_REPLY_MODE=pseudo-event` appends `SagaReplyRequestedEvent` into `decision.events`. The event contains a complete reply envelope plus `causation_message_id`. [`lab/storage.py`](lab/storage.py) inserts it **in the same PostgreSQL transaction** as the Aggregate's domain events and the Inbox marker. [`lab/messaging.py`](lab/messaging.py) runs the asynchronous event handler: it calls `send_pending_reply_events()` to read committed pseudo-events and records publication confirmations in `saga_reply_publications`.
+The toggle lives in [`app/shared/application.py`](app/shared/application.py): `SAGA_REPLY_MODE=outbox` (default) appends `decision.messages`; `SAGA_REPLY_MODE=pseudo-event` appends `SagaReplyRequestedEvent` into `decision.events`. The event contains a complete reply envelope plus `causation_message_id`. [`app/shared/storage.py`](app/shared/storage.py) inserts it **in the same PostgreSQL transaction** as the Aggregate's domain events and the Inbox marker. [`app/shared/messaging.py`](app/shared/messaging.py) runs the asynchronous event handler: it calls `send_pending_reply_events()` to read committed pseudo-events and records publication confirmations in `saga_reply_publications`.
 
 If the handler crashes **before** publishing, the event is still present and the next process retries it. If the broker confirms but the process crashes **before recording** the checkpoint, the handler may publish the reply again: therefore the delivery semantics are **at least once, not exactly once**. The Saga Orchestrator's own Inbox prevents the duplicate message from changing its state twice. The technical event is intentionally included in the stream to illustrate the slide's technique; production systems should explicitly choose whether such transport-oriented events belong in their domain stream or whether an independent Outbox is preferable.
 
@@ -350,3 +350,10 @@ If the handler crashes **before** publishing, the event is still present and the
 ## Scope
 
 This lab teaches event-sourced Saga participants, the event-sourced orchestrator, compensatable/pivot/retriable transactions, and reliable asynchronous coordination. There is no distributed transaction, real payment provider, rider allocation, production retry scheduler or globally exactly-once delivery. `make test` executes local tests in a container; the end-to-end Docker demos should also be run on the lab machine. `make down` preserves data; `make reset` removes the project's volumes.
+
+## Application package layout
+
+`app/` contains all application code. Each participant owns its `domain.py` and `adapters/http.py` and `adapters/messaging.py`; Order also owns its create-order use case in `app/order/application.py`. `app/domain.py` and the handler registry are composition modules: they dispatch to the owning service without implementing its business rules. `app/shared/` contains common application execution, message contracts, the framework Event Store and broker/lifecycle adapters. `app/main.py` selects the HTTP adapter using `SERVICE_ROLE`. Each container registers only its own domain-specific routes, plus the common inspection endpoints. The shared image remains a teaching convenience; every participant still runs independently with its own PostgreSQL database.
+The Saga state machine belongs to `app/orchestrator/application.py`.
+
+The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. Back up existing data before testing the upgrade; no SQL migration or reset is intended for volumes already using the framework-backed store.

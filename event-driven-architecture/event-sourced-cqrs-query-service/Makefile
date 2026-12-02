@@ -31,7 +31,7 @@ demo-recovery:
 	 docker compose run --rm --no-deps demo --scenario show-last
 
 inspect:
-	@for service in order accounting kitchen orchestrator delivery; do docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; done
+	@for service in order accounting kitchen orchestrator delivery; do docker compose exec -T $$service python -c 'from app.shared.storage import EventStore; print(EventStore().stats())'; done
 
 inspect-order:
 	docker compose exec -T order-db psql -U demo -d events -c "SELECT aggregate_id,version,event_type,payload FROM events ORDER BY occurred_at,version LIMIT 30"

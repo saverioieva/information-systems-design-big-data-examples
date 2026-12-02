@@ -119,7 +119,7 @@ services:
       RABBITMQ_URL: amqp://lab:lab@rabbit:5672/%2F
       KAFKA_BOOTSTRAP: kafka:19092
       KAFKA_TOPIC: orders.integration
-    command: ["python", "-m", "lab.stream_bridge"]
+    command: ["python", "-m", "app.stream_bridge.main"]
     depends_on:
       rabbit: {condition: service_healthy}
       topics: {condition: service_completed_successfully}

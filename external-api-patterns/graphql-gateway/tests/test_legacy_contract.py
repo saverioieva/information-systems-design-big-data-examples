@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ExampleContractTests(unittest.TestCase):
     def test_graphql_schema_declares_demo_operations(self):
-        schema = (ROOT / 'graphql_gateway_ariadne' / 'graphql.schema').read_text()
+        schema = (ROOT / 'app' / 'graphql_gateway_ariadne' / 'graphql.schema').read_text()
         for field in ('order(orderId: ID!)', 'orders(orderIds: [ID!]!)', 'createOrder(items: [OrderItemInput!]!)', 'kitchen: KitchenTicket', 'payment: Payment'):
             self.assertIn(field, schema)
 
@@ -20,16 +20,16 @@ class ExampleContractTests(unittest.TestCase):
         self.assertIn('environment: *service_urls', compose)
 
     def test_strawberry_mutation_and_nested_fields_present(self):
-        code = (ROOT/'graphql_gateway_strawberry'/'main.py').read_text()
+        code = (ROOT/'app'/'graphql_gateway_strawberry'/'main.py').read_text()
         self.assertIn('@strawberry.mutation', code)
         self.assertIn('async def createOrder(', code)
         self.assertIn('async def kitchen(', code)
         self.assertIn('async def delivery(', code)
 
     def test_ariadne_schema_file_is_in_container_build(self):
-        dockerfile = (ROOT/'graphql_gateway_ariadne'/'Dockerfile').read_text()
+        dockerfile = (ROOT/'app'/'graphql_gateway_ariadne'/'Dockerfile').read_text()
         self.assertIn('COPY . .', dockerfile)
-        source = (ROOT/'graphql_gateway_ariadne'/'main.py').read_text()
+        source = (ROOT/'app'/'graphql_gateway_ariadne'/'main.py').read_text()
         self.assertIn('load_schema_from_path("graphql.schema")', source)
 
 

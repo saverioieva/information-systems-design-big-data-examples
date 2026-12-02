@@ -12,8 +12,8 @@ def test_atomic_recorder_and_duplicate_delivery():
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
     from eventsourcing.persistence import IntegrityError
-    from lab.storage import EventStore
-    from lab.domain import Decision, message
+    from app.shared.storage import EventStore
+    from app.domain import Decision, message
     name = "lab_es_test_" + uuid4().hex
     with psycopg.connect(URL, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))

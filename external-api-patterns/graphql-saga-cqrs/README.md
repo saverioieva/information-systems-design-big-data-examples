@@ -54,7 +54,7 @@ make up
 make ps
 ```
 
-Compose `include` resolves the Chapter 5 build paths relative to its own Compose file. Both gateways and all backend services share the same project network; `proxy.py` uses DNS service names (`order`, `accounting`, `kitchen`, `delivery`, `history`, `orchestrator`). Do not copy backend directories into this lab.
+Compose `include` resolves the Chapter 5 build paths relative to its own Compose file. Both gateways and all backend services share the same project network; `app/shared/proxy.py` uses DNS service names (`order`, `accounting`, `kitchen`, `delivery`, `history`, `orchestrator`). Do not copy backend directories into this lab.
 
 | GUI | URL | Purpose |
 |---|---|---|
@@ -265,11 +265,11 @@ docker compose start kitchen
 
 | Concern | Strawberry | Ariadne |
 |---|---|---|
-| Object and input types | `@strawberry.type` and `@strawberry.input` | `schema.graphql` SDL |
+| Object and input types | `@strawberry.type` and `@strawberry.input` | `app/ariadne_gateway/schema.graphql` SDL |
 | Top-level resolvers | Methods in `Query` | `@query.field(...)` |
 | Nested resolvers | Decorated `Order` methods | `ObjectType("Order")` and `@order_type.field(...)` |
 | Mutation resolvers | `@strawberry.mutation` | `@mutation.field(...)` |
-| Proxy classes/functions | Shared `proxy.py` HTTP adapter | Same adapter |
+| Proxy classes/functions | Shared `app/shared/proxy.py` HTTP adapter | Same adapter |
 
 Use the schema explorer in both IDEs to compare `ID`, list and nullability definitions. Run the same queries and mutations in both. The SDL and code-first schema intentionally expose the same field types and arguments; the implementation approach differs. Both gateways delegate business rules and storage to Chapter 5. There are no subscriptions, because this lab focuses on queries, aliases, recursive resolver execution and mutations covered in the slides.
 
@@ -314,3 +314,7 @@ query ViewAfterCommand($id: ID!, $token: ID!) {
 ```
 
 The nullable `orderView` field returns `null` with a GraphQL error whose `extensions.code` is `PROJECTION_NOT_READY`, `httpStatus` is `409` (the upstream REST status), and `retryable` is true. GraphQL execution normally returns an HTTP 200 envelope with an `errors` array. Run `docker compose start stream-bridge`, then execute the identical query until it succeeds. This checks only the requested event, not Saga completion. Use `orderView` without `eventId` for ordinary eventually consistent reads. `startDelivery` and `completeDelivery` also expose `eventId`; repeat the same experiment with a delivery transition if desired. See the backend README for the local snapshot and checkpoint rebuild demonstrations.
+
+## Application package layout
+
+The two gateway entry points live in `app/strawberry_gateway/main.py` and `app/ariadne_gateway/main.py`; the schema-first SDL is beside the Ariadne entry point. The HTTP adapter shared by both gateways lives in `app/shared/proxy.py`. The backend is still included from Chapter 5 rather than copied.

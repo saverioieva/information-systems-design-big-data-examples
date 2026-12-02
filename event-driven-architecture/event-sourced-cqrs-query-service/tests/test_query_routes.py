@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from lab import query_api
+from app.query import query_api
 
 
 def test_api_composition_makes_four_live_calls(monkeypatch):
@@ -69,7 +69,7 @@ def test_public_query_routes_focus_on_two_find_order_strategies():
 
 
 def test_required_event_token_is_reported_as_retryable_conflict():
-    from lab.projection_rules import ProjectionNotReady
+    from app.query.projection_rules import ProjectionNotReady
     class StubReadDB:
         def find_order(self, oid, event_id=None):
             assert oid == "o1" and event_id == "e1"

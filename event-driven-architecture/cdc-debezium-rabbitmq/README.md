@@ -321,15 +321,15 @@ Run `make slots` to observe `slot_name`, `active` and `restart_lsn`; stopped/lag
 
 | Directory / file | Purpose |
 |---|---|
-| `app/domain/`, `app/application/`, `app/ports/` | Event contract, Order use cases and storage port |
-| `app/adapters/outbound/postgres_store.py` | Atomic Order + Outbox INSERT; no publishing call |
+| `app/order/domain/`, `app/order/application/`, `app/order/ports/` | Event contract, Order use cases and storage port |
+| `app/order/adapters/outbound/postgres_store.py` | Atomic Order + Outbox INSERT; no publishing call |
 | `db/001_schema.sql` | Current-state tables and publications |
 | `connector/orders-raw.json` | Raw CDC connector settings |
 | `connector/outbox-postgres.json` | Outbox Event Router SMT and separate slot |
-| `bridge/domain/routing.py` | Event-type to RabbitMQ routing-key mapping |
-| `bridge/adapters/rabbitmq_transport.py` | AMQP exchange, queue, DLQ and publisher confirms |
-| `bridge/main.py` | Kafka offset committed after RabbitMQ confirmation |
-| `audit/inbox.py`, `audit/main.py` | Persistent Inbox, ACK and DLQ handling |
+| `app/bridge/domain/routing.py` | Event-type to RabbitMQ routing-key mapping |
+| `app/bridge/adapters/rabbitmq_transport.py` | AMQP exchange, queue, DLQ and publisher confirms |
+| `app/bridge/main.py` | Kafka offset committed after RabbitMQ confirmation |
+| `app/audit/inbox.py`, `app/audit/main.py` | Persistent Inbox, ACK and DLQ handling |
 | `tests/` | Offline contract/unit tests (`make test`) |
 
 ## Reliability and deliberate simplifications
@@ -341,3 +341,7 @@ This lab demonstrates at-least-once forwarding, not a distributed transaction or
 - [Apache Kafka in Docker](https://github.com/apache/kafka/tree/trunk/docker)
 - [Debezium PostgreSQL connector](https://debezium.io/documentation/reference/3.3/connectors/postgresql.html)
 - [Debezium Outbox Event Router SMT](https://debezium.io/documentation/reference/3.3/transformations/outbox-event-router.html)
+
+## Application package layout
+
+`app/order/` contains the Order API and its domain, application, ports and adapters; `app/bridge/` contains the Kafka-to-RabbitMQ bridge; `app/audit/` contains the downstream Audit consumer. Their Docker services and data stores remain independent.

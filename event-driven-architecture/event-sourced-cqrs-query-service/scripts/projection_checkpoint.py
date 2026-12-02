@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 from confluent_kafka import Consumer, TopicPartition
-from lab.read_model import QueryStore
+from app.query.read_model import QueryStore
 
 
 def main():

@@ -10,7 +10,7 @@ class CDCContractTests(unittest.TestCase):
         self.raw = json.loads((ROOT / 'connector/orders-raw.json').read_text())['config']
         self.out = json.loads((ROOT / 'connector/outbox-postgres.json').read_text())['config']
         self.sql = (ROOT / 'db/001_schema.sql').read_text()
-        self.store = (ROOT / 'app/adapters/outbound/postgres_store.py').read_text()
+        self.store = (ROOT / 'app/order/adapters/outbound/postgres_store.py').read_text()
 
     def test_publications_and_separate_replication_slots(self):
         self.assertEqual(self.raw['plugin.name'], 'pgoutput')

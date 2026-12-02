@@ -29,9 +29,9 @@ db-update:
 kafka-topics:
 	$(KAFKA)/kafka-topics.sh --bootstrap-server kafka:19092 --list
 audit:
-	$(COMPOSE) exec -T audit python -m audit.main --list
+	$(COMPOSE) exec -T audit python -m app.audit.main --list
 poison:
-	$(COMPOSE) exec -T audit python -m audit.main --poison
+	$(COMPOSE) exec -T audit python -m app.audit.main --poison
 dlq:
 	$(COMPOSE) exec -T rabbitmq rabbitmqctl list_queues name messages_ready consumers
 slots:

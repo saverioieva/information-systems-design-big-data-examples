@@ -87,7 +87,7 @@ services:
     environment:
       IDEMPOTENCY_POSTGRES_DSN: postgresql://eventsourcing:eventsourcing@db:5432/orders_es
       IDEMPOTENCY_MONGO_URI: mongodb://mongo:27017/
-    command: ["python", "-m", "idempotency.demo", "--backend", "postgres"]
+    command: ["python", "-m", "scripts.demo_idempotency_backend", "--backend", "postgres"]
   adminer:
     image: adminer:4
     depends_on:

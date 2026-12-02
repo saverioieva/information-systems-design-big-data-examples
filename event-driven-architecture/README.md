@@ -262,14 +262,14 @@ The **Order History Service** is externally available at <http://localhost:8215/
 | Lab | Domain / Application | Port and outbound adapter | Inbound entry point |
 |---|---|---|---|
 | Kafka Fundamentals | `app/domain/`, `app/application/` | `app/ports/event_bus.py`, `app/adapters/outbound/kafka_producer.py` | `app/main.py` CLI |
-| CDC / Debezium | `app/domain/`, `app/application/`, `bridge/application/` | `app/ports/storage.py`, `app/adapters/outbound/postgres_store.py`, bridge publisher port and RabbitMQ adapter | FastAPI plus Kafka bridge and Audit consumer |
+| CDC / Debezium | `app/order/domain/`, `app/order/application/`, `app/bridge/application/` | `app/order/ports/storage.py`, `app/order/adapters/outbound/postgres_store.py`, bridge publisher port and RabbitMQ adapter | FastAPI plus Kafka bridge and Audit consumer |
 | Aggregate-Only | `app/domain/`, `app/application/` | Repository / Unit of Work ports and SQLAlchemy adapters | FastAPI adapter in `app/adapters/inbound/` |
 | Event-Sourced Orders | `app/domain/`, `app/application/` | `OrderStore` with framework/PostgreSQL and custom MongoDB adapters; optional MessageInbox port | Same FastAPI adapter for both backends; integrated and supplementary idempotency exercises |
-| Saga Choreography | `lab/domain.py`, `lab/application.py`, `lab/choreography_handlers.py` | Four independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension in `lab/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
-| Saga Orchestration | `lab/domain.py`, `lab/application.py`, `lab/saga_handlers.py`, `lab/orchestration.py` | Five independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension | FastAPI, Saga commands and reply consumers |
-| CQRS Order History | Orchestrated write side plus projection logic in `lab/projection_rules.py` | Same framework-backed write-side stores; Kafka bridge and MongoDB read model with query-side aggregate snapshots | Comparison and History HTTP query APIs |
+| Saga Choreography | Service-owned `app/<service>/domain.py` and `adapters/`; common execution in `app/shared/application.py` | Four independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension in `app/shared/storage.py`; RabbitMQ adapter | FastAPI and integration-event handlers; no central orchestrator |
+| Saga Orchestration | Service-owned domains and adapters; `app/orchestrator/application.py` | Five independent `eventsourcing` PostgreSQL Event Stores with transactional Inbox/Outbox recorder extension | FastAPI, Saga commands and reply consumers |
+| CQRS Order History | Orchestrated write side plus projection logic in `app/query/projection_rules.py` | Same framework-backed write-side stores; Kafka bridge and MongoDB read model with query-side aggregate snapshots | Comparison and History HTTP query APIs |
 
-**Pragmatic exception:** the PostgreSQL Event Sourcing labs use the Python `eventsourcing` framework. Lab 4 uses its aggregate base class and event decorator; Labs 5–7 wrap explicit business decisions and reducers in a framework aggregate (`lab/es_model.py`), with a recorder extension for atomic Inbox/Outbox writes. Lab 7 also uses framework aggregate snapshots on the query side (`lab/projection_snapshot.py`). The domain and infrastructure boundaries are documented in the individual lab READMEs.
+**Pragmatic exception:** the PostgreSQL Event Sourcing labs use the Python `eventsourcing` framework. Lab 4 uses its aggregate base class and event decorator; Labs 5–7 wrap explicit business decisions and reducers in a framework aggregate (`app/shared/es_model.py`), with a recorder extension for atomic Inbox/Outbox writes. Lab 7 also uses framework aggregate snapshots on the query side (`app/query/projection_snapshot.py`). The domain and infrastructure boundaries are documented in the individual lab READMEs.
 
 ## Scope, verification and cleanup
 
@@ -280,3 +280,7 @@ The source and Docker Compose configurations are intended to be runnable, but fu
 ## Related Chapter 4 laboratory
 
 [DDD Aggregates and Domain Events](../microservices-coordination-and-orchestration/ddd-aggregates/) demonstrates Aggregate Roots, local business invariants, Repository, Unit of Work and the relation between domain facts and Outbox intents. It stays **in Chapter 4**. Chapter 5 proceeds from **event transport and CDC** to **Event Sourcing as an alternative persistence model**.
+
+## Source layout
+
+Each example uses `app/` for application code. Single-component examples keep their existing domain/application/ports/adapters packages; distributed examples separate service-owned code under `app/<service>/`. Common technical adapters live in `app/shared/` where appropriate. Tests and demonstration scripts remain separate.

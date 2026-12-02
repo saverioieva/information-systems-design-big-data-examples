@@ -1,6 +1,6 @@
 import pytest
 
-from lab.projection_rules import changes_for
+from app.query.projection_rules import changes_for
 
 
 def test_query_projections_from_three_independent_services():
@@ -33,6 +33,6 @@ def test_unknown_events_fail_loudly():
 
 
 def test_every_published_domain_event_has_a_projection_rule():
-    from lab.domain import INTEGRATION_EVENTS
+    from app.domain import INTEGRATION_EVENTS
     for route in INTEGRATION_EVENTS.values():
         assert changes_for(route, {"consumer_id":"c", "restaurant_id":"r", "total":20})

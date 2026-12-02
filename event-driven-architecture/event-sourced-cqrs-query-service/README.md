@@ -13,9 +13,9 @@ The MongoDB projection stores **current query state**, not an event log. This is
 
 ## Persistence implementation: Event Store vs. read model
 
-[`lab/es_model.py`](lab/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in `domain.py`; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
+[`app/shared/es_model.py`](app/shared/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in the service-owned `app/<service>/domain.py` modules; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
 
-[`lab/storage.py`](lab/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
+[`app/shared/storage.py`](app/shared/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
 
 In Adminer, **`labapplication_events`** is the authoritative table (`originator_id`, `originator_version`, `topic`, `state`, `notification_id`); **`labapplication_snapshots`** contains framework snapshots. The read-only SQL views `events` and `aggregate_heads` expose the business `event_type`, `payload` and current version for existing inspection commands. They are not duplicate stores or mutable tables. `topic` identifies the Python event class (`Created` / `Changed`); `event_type` identifies the business fact. `event_id` identifies a particular event; `originator_id` identifies its aggregate. Business UUIDs are used directly; the Saga's logical key `saga:<order-id>` maps to a deterministic UUID.
 
@@ -89,7 +89,7 @@ flowchart LR
     PG -.->|Integration Event via Outbox| K[Kafka bridge and Order History]
 ```
 
-`lab/saga_handlers.py` converts incoming requests such as `command.account.authorize` into domain objects such as `AuthorizeAccount`. `lab/domain.py` defines **pure `process(command, state)`** decisions and `apply(role, state, event)` replay, with no RabbitMQ knowledge. `lab/application.py` coordinates Event Store persistence and the Outbox reply message; `lab/orchestration.py` owns the Saga state machine and chooses the next command. **Kafka consumers and MongoDB projection handlers are separate read-side concerns**, not participant Saga handlers: they consume *Integration Events* to update query documents and never issue commands to authoritative Aggregates.
+The participant adapters under `app/<service>/adapters/messaging.py` convert incoming requests such as `command.account.authorize` into domain objects such as `AuthorizeAccount`. `app/domain.py` dispatches **pure `process(command, state)`** decisions and `apply(role, state, event)` replay to each service’s own `domain.py`, with no RabbitMQ knowledge. `app/shared/application.py` coordinates Event Store persistence and the Outbox reply message; `app/orchestrator/application.py` owns the Saga state machine and chooses the next command. **Kafka consumers and MongoDB projection handlers are separate read-side concerns**, not participant Saga handlers: they consume *Integration Events* to update query documents and never issue commands to authoritative Aggregates.
 
 The business workflow and Saga message contracts are identical to the standalone Orchestration lab. Only the external Kafka/MongoDB read side is added here. Delivery creation is a retriable Saga step; starting and completing delivery are independent local transactions.
 
@@ -371,7 +371,7 @@ Without a token the original eventually consistent semantics remain (404 if no v
 
 ## Query-side aggregate snapshots and incremental rebuild
 
-The Kafka handler in `lab/kafka_worker.py` passes **incremental** Integration Events to `QueryStore.project()`. Producers do not send snapshots. [`lab/projection_snapshot.py`](lab/projection_snapshot.py) defines a local `SourceProjection` aggregate per source and order. The handler restores its latest framework `Snapshot`, applies the next observation, updates the projected fields, and saves a new snapshot. Source versions and the local framework version are distinct. The `aggregate_snapshots` field holds at most one snapshot per source; the same conditional MongoDB update stores the view, snapshot, deduplication ID and revision. Kafka offsets are committed only after that succeeds. There is no event timeline or replicated authoritative Event Store.
+The Kafka handler in `app/query/kafka_worker.py` passes **incremental** Integration Events to `QueryStore.project()`. Producers do not send snapshots. [`app/query/projection_snapshot.py`](app/query/projection_snapshot.py) defines a local `SourceProjection` aggregate per source and order. The handler restores its latest framework `Snapshot`, applies the next observation, updates the projected fields, and saves a new snapshot. Source versions and the local framework version are distinct. The `aggregate_snapshots` field holds at most one snapshot per source; the same conditional MongoDB update stores the view, snapshot, deduplication ID and revision. Kafka offsets are committed only after that succeeds. There is no event timeline or replicated authoritative Event Store.
 
 This lab's out-of-order rule is safe for its specific status-replacement events and immutable order-creation metadata; arbitrary incremental deltas require gap detection and recovery. The query-side snapshot contains only query-relevant source state, not the producer's private aggregate. It is not the PostgreSQL snapshot used to accelerate command-side replay.
 
@@ -391,20 +391,20 @@ The demo creates an approved order, captures an offline checkpoint, starts and c
 
 | Concern | File |
 |---|---|
-| Typed domain commands, pure `process()` and `apply()` | [`lab/domain.py`](lab/domain.py) |
-| Dedicated participant Saga handlers and message-to-command mapping | [`lab/saga_handlers.py`](lab/saga_handlers.py) |
-| Local Aggregate command application and Saga reply Outbox | [`lab/application.py`](lab/application.py) |
-| Event-sourced Saga Orchestrator state machine | [`lab/orchestration.py`](lab/orchestration.py) |
-| HTTP and RabbitMQ inbound routing | [`lab/handlers.py`](lab/handlers.py) |
-| PostgreSQL Event Store and transactional Outbox/Inbox | [`lab/storage.py`](lab/storage.py) |
-| RabbitMQ Saga command / reply transport | [`lab/messaging.py`](lab/messaging.py) |
-| RabbitMQ → Kafka bridge with delivery confirmation | [`lab/stream_bridge.py`](lab/stream_bridge.py) |
-| Consumer group, manual Kafka commits | [`lab/kafka_worker.py`](lab/kafka_worker.py) |
-| MongoDB materialized order view and deduplication | [`lab/read_model.py`](lab/read_model.py) |
-| Framework aggregate snapshots on the query side | [`lab/projection_snapshot.py`](lab/projection_snapshot.py) |
+| Typed domain commands, pure `process()` and `apply()` | `app/<service>/domain.py`, [`app/domain.py`](app/domain.py) (dispatch) |
+| Dedicated participant Saga handlers and message-to-command mapping | `app/<service>/adapters/messaging.py`, [`app/saga_handlers.py`](app/saga_handlers.py) (registry) |
+| Local Aggregate command application and Saga reply Outbox | [`app/shared/application.py`](app/shared/application.py) |
+| Event-sourced Saga Orchestrator state machine | [`app/orchestrator/application.py`](app/orchestrator/application.py) |
+| HTTP and RabbitMQ inbound routing | `app/<service>/adapters/http.py`, [`app/handlers.py`](app/handlers.py) (message dispatch) |
+| PostgreSQL Event Store and transactional Outbox/Inbox | [`app/shared/storage.py`](app/shared/storage.py) |
+| RabbitMQ Saga command / reply transport | [`app/shared/messaging.py`](app/shared/messaging.py) |
+| RabbitMQ → Kafka bridge with delivery confirmation | [`app/stream_bridge/main.py`](app/stream_bridge/main.py) |
+| Consumer group, manual Kafka commits | [`app/query/kafka_worker.py`](app/query/kafka_worker.py) |
+| MongoDB materialized order view and deduplication | [`app/query/read_model.py`](app/query/read_model.py) |
+| Framework aggregate snapshots on the query side | [`app/query/projection_snapshot.py`](app/query/projection_snapshot.py) |
 | Checkpoint and Kafka tail replay | [`scripts/projection_checkpoint.py`](scripts/projection_checkpoint.py) |
-| Integration Event → projected fields | [`lab/projection_rules.py`](lab/projection_rules.py) |
-| API Composition and CQRS query endpoints | [`lab/query_api.py`](lab/query_api.py) |
+| Integration Event → projected fields | [`app/query/projection_rules.py`](app/query/projection_rules.py) |
+| API Composition and CQRS query endpoints | [`app/query/query_api.py`](app/query/query_api.py) |
 | Demo comparison, outage and catch-up | [`scripts/compare.py`](scripts/compare.py) |
 
 ### Connection to the course slides
@@ -417,3 +417,11 @@ The demo creates an approved order, captures an offline checkpoint, starts and c
 | 41–44 | Kafka consumer-group offsets, eventual consistency, catch-up and reconstruction. |
 
 **Scope and limitations:** This is a local teaching demo, not a production messaging platform. The simplified delivery transitions (no real rider allocation or tracking), unprotected MongoDB connection and reset endpoints are strictly for a trusted localhost environment; no production authentication, ACLs, DLQ, monitoring or schema migrations are provided. RabbitMQ and Kafka provide **at-least-once** delivery, not globally exactly-once processing. Source services do not share databases. The existing Saga Isolation countermeasures, circuit breakers and distributed tracing remain separate concerns.
+
+## Application package layout
+
+`app/` contains all application code. Each participant owns its `domain.py` and `adapters/http.py` and `adapters/messaging.py`; Order also owns its create-order use case in `app/order/application.py`. `app/domain.py` and the handler registry are composition modules: they dispatch to the owning service without implementing its business rules. `app/shared/` contains common application execution, message contracts, the framework Event Store and broker/lifecycle adapters. `app/main.py` selects the HTTP adapter using `SERVICE_ROLE`. Each container registers only its own domain-specific routes, plus the common inspection endpoints. The shared image remains a teaching convenience; every participant still runs independently with its own PostgreSQL database.
+The Saga state machine belongs to `app/orchestrator/application.py`.
+The independent query-side projection, Kafka consumer, snapshot logic and query HTTP adapter live under `app/query/`; the RabbitMQ-to-Kafka bridge lives under `app/stream_bridge/`.
+
+The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. Back up existing data before testing the upgrade; no SQL migration or reset is intended for volumes already using the framework-backed store.

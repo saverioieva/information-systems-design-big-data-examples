@@ -2,10 +2,10 @@
 from dataclasses import dataclass, field
 
 import pytest
-from lab.domain import (CreateDelivery, StartDelivery, CompleteDelivery, ValidateAccount, AuthorizeAccount,
+from app.domain import (CreateDelivery, StartDelivery, CompleteDelivery, ValidateAccount, AuthorizeAccount,
                         ApproveOrder, ApproveTicket, CreateTicket, RejectTicket, CancelOrder,
                         evolve, integration_message, stable_id, process)
-from lab.handlers import create_order, handle_delivery
+from app.handlers import create_order, handle_delivery
 
 
 @dataclass
@@ -89,9 +89,9 @@ def test_all_business_paths(flags, payment, kitchen, order, delivery):
         assert stores["accounting"].kinds(oid) == ["AccountValidationFailed"]
     assert "AuthorizationVoided" not in stores["accounting"].kinds(oid)
 
-from lab.domain import message
-from lab.orchestration import advance_saga
-from lab.saga_handlers import HANDLERS
+from app.domain import message
+from app.orchestrator.application import advance_saga
+from app.saga_handlers import HANDLERS
 
 
 def destination(kind):
@@ -200,6 +200,6 @@ def test_pseudo_reply_mode_persists_intent_for_noop_and_ignores_duplicate(monkey
 
 
 def test_invalid_reply_mode_is_rejected():
-    from lab.application import AggregateApplicationService
+    from app.shared.application import AggregateApplicationService
     with pytest.raises(ValueError, match="Unknown SAGA_REPLY_MODE"):
         AggregateApplicationService(MemoryStore("accounting"), "accounting", "AccountAuthorization", reply_mode="bad")

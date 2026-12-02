@@ -17,7 +17,7 @@ flowchart LR
     D --> DP[(Delivery Event Store)]
 ```
 
-Four independent PostgreSQL instances with native event/snapshot tables, `inbox` and `outbox`, plus read-only `events` and `aggregate_heads` views. RabbitMQ exchange `es.choreography.events` carries integration notifications; durable queues are `es.choreography.order`, `.accounting`, `.kitchen`, `.delivery`. No Saga Orchestrator, global Saga event stream, Saga commands/replies or shared database exists. The business workflow is distributed across subscriptions in `lab/choreography_handlers.py`.
+Four independent PostgreSQL instances with native event/snapshot tables, `inbox` and `outbox`, plus read-only `events` and `aggregate_heads` views. RabbitMQ exchange `es.choreography.events` carries integration notifications; durable queues are `es.choreography.order`, `.accounting`, `.kitchen`, `.delivery`. No Saga Orchestrator, global Saga event stream, Saga commands/replies or shared database exists. The business workflow is distributed across the subscriptions owned by `app/<service>/adapters/messaging.py` (assembled in `app/choreography_handlers.py`).
 
 ## Create Order workflow and transaction types
 
@@ -187,9 +187,9 @@ ORDER BY outbox_id DESC LIMIT 30;
 
 ## Framework-backed Event Store and atomic messaging
 
-[`lab/es_model.py`](lab/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in `domain.py`; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
+[`app/shared/es_model.py`](app/shared/es_model.py) uses the `eventsourcing` `Aggregate`, `Application`, native PostgreSQL recorder, mapper and repository. Business decisions remain explicit in the service-owned `app/<service>/domain.py` modules; each `LabAggregate` event invokes the pure `apply()` reducer. The native repository loads the latest snapshot and replays subsequent events. Snapshots are taken at every second version so they are visible even in a short Saga. `make inspect-snapshots` displays the Order store snapshots.
 
-[`lab/storage.py`](lab/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
+[`app/shared/storage.py`](app/shared/storage.py) extends `PostgresApplicationRecorder` (pinned `eventsourcing==9.4.4`) with a transaction hook. An advisory transaction lock and expected-version check protect even eventless commands. Inbox deduplication, native event inserts and outgoing Outbox intents commit in the same PostgreSQL transaction. Snapshot persistence is derived and separate from this correctness boundary. RabbitMQ publishing and acknowledgements remain at least once; duplicate delivery is safe.
 
 In Adminer, **`labapplication_events`** is the authoritative table (`originator_id`, `originator_version`, `topic`, `state`, `notification_id`); **`labapplication_snapshots`** contains framework snapshots. The read-only SQL views `events` and `aggregate_heads` expose the business `event_type`, `payload` and current version for existing inspection commands. They are not duplicate stores or mutable tables. `topic` identifies the Python event class (`Created` / `Changed`); `event_type` identifies the business fact. `event_id` identifies a particular event; `originator_id` identifies its aggregate. Business UUIDs are used directly; the Saga's logical key `saga:<order-id>` maps to a deterministic UUID.
 
@@ -205,14 +205,20 @@ Run `make test` for unit tests and `make test-postgres` after `make up` for the 
 
 | File | Responsibility |
 |---|---|
-| [`lab/domain.py`](lab/domain.py) | Local typed commands, pure `process` and `apply`/replay |
-| [`lab/choreography_handlers.py`](lab/choreography_handlers.py) | Event subscriptions and local command mapping |
-| [`lab/application.py`](lab/application.py) | Executes local Aggregate decisions through the Event Store |
-| [`lab/storage.py`](lab/storage.py) | Stream lock, Inbox, domain events and Integration Outbox in one transaction |
-| [`lab/messaging.py`](lab/messaging.py) | RabbitMQ durable queues, confirmations, redelivery |
-| [`lab/api.py`](lab/api.py) | Local service APIs |
+| `app/<service>/domain.py`, [`app/domain.py`](app/domain.py) | Local typed commands and pure decisions/replay; composition dispatch |
+| `app/<service>/adapters/messaging.py`, [`app/choreography_handlers.py`](app/choreography_handlers.py) | Local event subscriptions, command mapping and handler registry |
+| [`app/shared/application.py`](app/shared/application.py) | Executes local Aggregate decisions through the Event Store |
+| [`app/shared/storage.py`](app/shared/storage.py) | Stream lock, Inbox, domain events and Integration Outbox in one transaction |
+| [`app/shared/messaging.py`](app/shared/messaging.py) | RabbitMQ durable queues, confirmations, redelivery |
+| `app/<service>/adapters/http.py`, [`app/shared/http.py`](app/shared/http.py) | Local HTTP adapters; common lifecycle and inspection endpoints |
 | [`scripts/demo.py`](scripts/demo.py) | Happy path, rejection, duplicate, recovery and delivery scenarios |
 
 ## Scope
 
 This is a teaching model of Event Sourcing and decentralized Saga coordination, not a payment or delivery platform. The per-order validation and authorization decisions are simulated. No Kafka or MongoDB is needed. `make test` exercises the real decision and handler code with test stores; run the Docker scenarios to validate integration. `make down` preserves data, while `make reset` deletes the project's volumes.
+
+## Application package layout
+
+`app/` contains all application code. Each participant owns its `domain.py` and `adapters/http.py` and `adapters/messaging.py`; Order also owns its create-order use case in `app/order/application.py`. `app/domain.py` and the handler registry are composition modules: they dispatch to the owning service without implementing its business rules. `app/shared/` contains common application execution, message contracts, the framework Event Store and broker/lifecycle adapters. `app/main.py` selects the HTTP adapter using `SERVICE_ROLE`. Each container registers only its own domain-specific routes, plus the common inspection endpoints. The shared image remains a teaching convenience; every participant still runs independently with its own PostgreSQL database.
+
+The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. Back up existing data before testing the upgrade; no SQL migration or reset is intended for volumes already using the framework-backed store.

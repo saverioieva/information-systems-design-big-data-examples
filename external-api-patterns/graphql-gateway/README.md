@@ -350,7 +350,7 @@ The GraphQL mutation does not create kitchen tickets, deliveries or payments and
 
 | Concern | Strawberry — code-first | Ariadne — schema-first |
 | --- | --- | --- |
-| Schema definition | Python classes and type annotations | SDL in `graphql_gateway_ariadne/graphql.schema` |
+| Schema definition | Python classes and type annotations | SDL in `app/graphql_gateway_ariadne/graphql.schema` |
 | Root query argument | `orderId: String!` | `orderId: ID!` |
 | Multiple IDs | `orderIds: [String!]!` | `orderIds: [ID!]!` |
 | Order scalar fields | e.g. `orderId: String!`, `status: String!` | e.g. `orderId: ID`, `status: String` |
@@ -362,7 +362,7 @@ The implementations expose the same domain graph and return matching data for th
 
 ### Strawberry: generate the schema from Python
 
-In `graphql_gateway_strawberry/main.py`, the GraphQL object type is defined using Python annotations:
+In `app/graphql_gateway_strawberry/main.py`, the GraphQL object type is defined using Python annotations:
 
 ```python
 @strawberry.type
@@ -390,22 +390,22 @@ type Mutation {
 }
 ```
 
-`Order` in the SDL also declares the `kitchen`, `delivery` and `payment` fields. In `graphql_gateway_ariadne/main.py`, `QueryType()`, `MutationType()` and `ObjectType("Order")` register resolver functions via decorators such as `@query.field("order")` and `@order_type.field("kitchen")`.
+`Order` in the SDL also declares the `kitchen`, `delivery` and `payment` fields. In `app/graphql_gateway_ariadne/main.py`, `QueryType()`, `MutationType()` and `ObjectType("Order")` register resolver functions via decorators such as `@query.field("order")` and `@order_type.field("kitchen")`.
 
 The root `resolve_order()` returns a Python dictionary matching the schema. `resolve_order_kitchen(obj, info)` obtains the parent ID using `obj.get("orderId")`. The `obj` argument is the resolved parent object; `info` contains execution context and field metadata. Fields with matching dictionary keys can be resolved by default. `make_executable_schema(type_defs, query, mutation, order_type)` combines SDL and resolvers, and the ASGI `GraphQL` application serves requests.
 
 ### Where to follow each code path
 
-| Step in the lecture | Strawberry (`graphql_gateway_strawberry/main.py`) | Ariadne (`graphql_gateway_ariadne/main.py` unless noted) |
+| Step in the lecture | Strawberry (`app/graphql_gateway_strawberry/main.py`) | Ariadne (`app/graphql_gateway_ariadne/main.py` unless noted) |
 | --- | --- | --- |
-| Define types | `@strawberry.type` and `@strawberry.input` | `graphql_gateway_ariadne/graphql.schema` |
+| Define types | `@strawberry.type` and `@strawberry.input` | `app/graphql_gateway_ariadne/graphql.schema` |
 | Root query | `Query.order()` | `resolve_order()` |
 | List query | `Query.orders()` | `resolve_orders()` |
 | Kitchen resolver | `Order.kitchen()` | `resolve_order_kitchen()` |
 | Delivery resolver | `Order.delivery()` | `resolve_order_delivery()` |
 | Payment resolver | `Order.payment()` | `resolve_order_payment()` |
 | Root mutation | `Mutation.createOrder()` | `resolve_create_order()` |
-| Actual write | `order_service/main.py`, `create_order()` | Same shared Order Service |
+| Actual write | `app/order_service/main.py`, `create_order()` | Same shared Order Service |
 
 The underlying interaction pattern is identical: schema validation, root resolution, optional nested resolution and response assembly. The difference is where the contract is authored and how resolver functions are connected to it.
 
@@ -441,3 +441,7 @@ make down
 - The services are deliberately small and in memory; no distributed write workflow is implemented.
 - Production GraphQL APIs also need authentication, field-level authorization, query cost/depth limits, batching, tracing and an explicit resilience strategy.
 - In this teaching environment, backend REST ports and GraphQL IDEs are intentionally exposed to make the interactions observable.
+
+## Application package layout
+
+All application packages are under `app/`, with a dedicated directory for each backend service and gateway. Service-specific Dockerfiles and requirements remain beside the corresponding implementation. Demo scripts and tests stay outside `app/`.

@@ -2,7 +2,7 @@
 from uuid import uuid4
 import pytest
 pytest.importorskip("eventsourcing")
-from lab.es_model import LabAggregate, LabApplication, originator_id
+from app.shared.es_model import LabAggregate, LabApplication, originator_id
 
 
 def test_library_replay_and_snapshot():
@@ -23,3 +23,16 @@ def test_library_replay_and_snapshot():
         assert [e.event_type for e in app.events.get(aggregate.id)] == ["DeliveryCreated", "DeliveryStarted", "DeliveryCompleted"]
     finally:
         app.close()
+
+
+def test_previous_module_topics_resolve():
+    from eventsourcing.utils import resolve_topic
+    assert resolve_topic("lab.es_model:LabAggregate") is LabAggregate
+    assert resolve_topic("lab.es_model:LabAggregate.Created") is LabAggregate.Created
+    assert resolve_topic("lab.es_model:LabAggregate.Changed") is LabAggregate.Changed
+
+
+def test_previous_projection_snapshot_topic_resolves():
+    from eventsourcing.utils import resolve_topic
+    from app.query.projection_snapshot import SourceProjection
+    assert resolve_topic("lab.projection_snapshot:SourceProjection") is SourceProjection

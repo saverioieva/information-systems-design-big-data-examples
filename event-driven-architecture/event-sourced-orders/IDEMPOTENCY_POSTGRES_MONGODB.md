@@ -133,3 +133,5 @@ Use `make down` to stop the stack, including both GUIs. The named database volum
 Mongo Express has authentication disabled and is exposed only on `127.0.0.1:8186`. It is intended for local teaching, not production or public access.
 
 **This is not an exactly-once message-delivery guarantee.** It is idempotent local processing under at-least-once delivery, with a documented storage atomicity boundary.
+
+The supplementary storage-level demo entry point is `scripts/demo_idempotency_backend.py`; the production-like domain, application and adapters remain under `app/`.

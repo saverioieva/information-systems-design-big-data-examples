@@ -29,7 +29,7 @@ flowchart TD
   B2 --> A
 ```
 
-The BFFs are **separate HTTP services / containers within the Compose stack**, not merely different URLs in one gateway. For teaching simplicity, they share the small `common/clients.py` backend communication utility, but each owns its API projection.
+The BFFs are **separate HTTP services / containers within the Compose stack**, not merely different URLs in one gateway. For teaching simplicity, they share the small `app/shared/clients.py` backend communication utility, but each owns its API projection.
 
 | Endpoint | URL | Calls behind the scenes |
 | --- | --- | --- |
@@ -93,12 +93,12 @@ This demonstrates **dependency selection and explicit failure policy**, not a bl
 
 | Concern | File | What to look for |
 | --- | --- | --- |
-| Route one request | `gateway/app.py` | `/orders/{order_id}` |
-| Compose several services | `gateway/app.py` + `common/clients.py` | `compose_order()` and `asyncio.gather()` |
-| Tailor mobile response | `mobile_bff/app.py` | `etaMinutes`, `paymentStatus` and limited dependencies |
-| Tailor browser response | `web_bff/app.py` | Detailed nested fields |
-| HTTP timeout/error handling | `common/clients.py` | `httpx.AsyncClient`, 404 vs backend unavailable |
-| Backend data | `order_service/main.py`, `kitchen_service/main.py`, etc. | Seeded Orders 1001 and 1002 |
+| Route one request | `app/gateway/app.py` | `/orders/{order_id}` |
+| Compose several services | `app/gateway/app.py` + `app/shared/clients.py` | `compose_order()` and `asyncio.gather()` |
+| Tailor mobile response | `app/mobile_bff/app.py` | `etaMinutes`, `paymentStatus` and limited dependencies |
+| Tailor browser response | `app/web_bff/app.py` | Detailed nested fields |
+| HTTP timeout/error handling | `app/shared/clients.py` | `httpx.AsyncClient`, 404 vs backend unavailable |
+| Backend data | `app/order_service/main.py`, `app/kitchen_service/main.py`, etc. | Seeded Orders 1001 and 1002 |
 
 ## Compare directly with backend calls
 
@@ -111,7 +111,7 @@ curl -s http://localhost:8703/deliveries/1001
 curl -s http://localhost:8704/payments/1001
 ```
 
-A client implementing composition itself must issue and coordinate these requests; through the gateway/BFF it makes **one public request**, although the edge service still invokes several private services.
+A client implementing composition itself must issue and coordinate these requests; through the app/gateway/BFF it makes **one public request**, although the edge service still invokes several private services.
 
 ## Running tests and stopping
 
@@ -130,3 +130,7 @@ make down
 - This is an edge architecture exercise, **not an implementation of a production security gateway**. Auth, rate limits, circuit breakers, tracing and service discovery are discussed in slides but intentionally out of scope here.
 - BFF ownership is a team/process decision as well as a deployment choice. Here the services are independently runnable, even though the course shares utility code.
 - No persistence, CQRS, broker, saga or GraphQL is needed for this lab. The next lab demonstrates **GraphQL as an API-composition layer**, not as a replacement for CQRS.
+
+## Application package layout
+
+All application packages are under `app/`, with a dedicated directory for each backend service and gateway. Service-specific Dockerfiles and requirements remain beside the corresponding implementation. Demo scripts and tests stay outside `app/`.

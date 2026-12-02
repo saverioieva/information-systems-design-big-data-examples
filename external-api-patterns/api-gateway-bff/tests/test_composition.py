@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import patch
 import httpx
-from common import clients
+from app.shared import clients
 
 
 class ApiCompositionTests(unittest.TestCase):

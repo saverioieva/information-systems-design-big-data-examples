@@ -41,7 +41,7 @@ class _FakeConnection:
 
 def test_reply_event_publisher_retries_if_broker_confirmation_fails():
     pytest.importorskip("psycopg")  # Installed in the container image.
-    from lab.storage import EventStore
+    from app.shared.storage import EventStore
 
     ids = [uuid4(), uuid4()]
     replies = [

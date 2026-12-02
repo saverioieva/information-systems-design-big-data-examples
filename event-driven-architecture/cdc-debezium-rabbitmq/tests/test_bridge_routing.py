@@ -1,6 +1,6 @@
 import json
 import unittest
-from bridge.domain.routing import translate, decode_outbox_value
+from app.bridge.domain.routing import translate, decode_outbox_value
 
 
 class BridgeContractTests(unittest.TestCase):

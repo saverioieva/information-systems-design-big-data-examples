@@ -33,3 +33,7 @@ Similarly, a **GraphQL gateway** can aggregate responses using live resolvers or
 Docker Engine / Docker Desktop with WSL integration and the Docker Compose v2 plugin (2.20.3 or later for the capstone) are required for `make up` and live demos. Python 3 is required for the helper scripts. **Run Make commands from the respective lab directory**, not this parent folder. Ports are listed in each lab README.
 
 No cloud account or connected service is needed. The introductory examples omit durable storage; all examples intentionally omit production authentication, full service discovery and observability; these remain important concepts in the lecture slides.
+
+## Source layout
+
+Each example groups backend services, gateways and shared HTTP adapters inside `app/`. Tests and demo scripts remain outside the application package. Existing Docker Compose service names and ports are unchanged.

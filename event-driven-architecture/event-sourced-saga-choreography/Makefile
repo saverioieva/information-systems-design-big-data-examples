@@ -32,7 +32,7 @@ demo-recovery:
 
 inspect:
 	@for service in order accounting kitchen delivery; do \
-	 echo "===== $$service"; docker compose exec -T $$service python -c 'from lab.storage import EventStore; print(EventStore().stats())'; \
+	 echo "===== $$service"; docker compose exec -T $$service python -c 'from app.shared.storage import EventStore; print(EventStore().stats())'; \
 	 done
 
 inspect-order:

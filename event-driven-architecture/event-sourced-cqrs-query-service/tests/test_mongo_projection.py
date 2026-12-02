@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import mongomock
 
-from lab.read_model import QueryStore
+from app.query.read_model import QueryStore
 
 
 def event(kind, source, version, **data):
@@ -80,7 +80,7 @@ def test_delivery_projection_handles_duplicates_and_old_versions():
 
 def test_exact_event_token_and_snapshot_restore():
     import pytest
-    from lab.projection_rules import ProjectionNotReady
+    from app.query.projection_rules import ProjectionNotReady
     db = store()
     created = event("integration.order.created", "order", 1, consumer_id="c", restaurant_id="r", total=18)
     with pytest.raises(ProjectionNotReady):

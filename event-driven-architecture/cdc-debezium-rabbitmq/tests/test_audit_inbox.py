@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from audit.inbox import AuditInbox
+from app.audit.inbox import AuditInbox
 
 
 class InboxTests(unittest.TestCase):

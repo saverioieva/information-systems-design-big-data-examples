@@ -122,7 +122,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    command: ["python", "-m", "bridge.main"]
+    command: ["python", "-m", "app.bridge.main"]
     environment:
       KAFKA_BOOTSTRAP: kafka:19092
       KAFKA_TOPIC: orders.integration
@@ -140,7 +140,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
-    command: ["python", "-m", "audit.main"]
+    command: ["python", "-m", "app.audit.main"]
     environment:
       RABBITMQ_URL: amqp://student:student@rabbitmq:5672/
       AUDIT_DB_PATH: /audit_data/audit.sqlite3

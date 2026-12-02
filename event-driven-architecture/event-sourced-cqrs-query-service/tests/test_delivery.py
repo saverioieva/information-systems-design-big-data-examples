@@ -1,7 +1,7 @@
 import pytest
-from lab.domain import (CreateDelivery, StartDelivery, CompleteDelivery,
+from app.domain import (CreateDelivery, StartDelivery, CompleteDelivery,
                         process, evolve, integration_message)
-from lab.projection_rules import changes_for
+from app.query.projection_rules import changes_for
 
 
 def test_delivery_lifecycle_and_retry():

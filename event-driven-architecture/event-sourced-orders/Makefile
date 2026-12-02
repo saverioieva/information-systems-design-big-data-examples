@@ -42,11 +42,11 @@ inspect-mongo:
 
 idempotency-postgres:
 	docker compose up -d --wait db adminer
-	docker compose run --rm --build --no-deps idempotency-demo python -m idempotency.demo --backend postgres
+	docker compose run --rm --build --no-deps idempotency-demo python -m scripts.demo_idempotency_backend --backend postgres
 
 idempotency-mongo:
 	docker compose up -d --wait mongo mongo-express
-	docker compose run --rm --build --no-deps idempotency-demo python -m idempotency.demo --backend mongo
+	docker compose run --rm --build --no-deps idempotency-demo python -m scripts.demo_idempotency_backend --backend mongo
 
 idempotency-all: idempotency-postgres idempotency-mongo
 

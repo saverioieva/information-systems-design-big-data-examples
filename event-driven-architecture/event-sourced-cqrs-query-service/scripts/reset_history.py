@@ -1,5 +1,5 @@
 """Lab-only command; run while the Kafka history consumer is stopped."""
-from lab.read_model import QueryStore
+from app.query.read_model import QueryStore
 
 store = QueryStore()
 store.ensure_schema()

@@ -9,7 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
-COPY idempotency ./idempotency
+COPY scripts ./scripts
 COPY tests ./tests
 COPY tests_integration ./tests_integration
 

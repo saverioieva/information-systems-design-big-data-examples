@@ -2,8 +2,5 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements-edge.txt .
 RUN pip install --no-cache-dir -r requirements-edge.txt
-COPY common/ ./common/
-COPY gateway/ ./gateway/
-COPY mobile_bff/ ./mobile_bff/
-COPY web_bff/ ./web_bff/
-CMD ["uvicorn", "gateway.app:app", "--host", "0.0.0.0", "--port", "8000"]
+COPY app/ ./app/
+CMD ["uvicorn", "app.gateway.app:app", "--host", "0.0.0.0", "--port", "8000"]

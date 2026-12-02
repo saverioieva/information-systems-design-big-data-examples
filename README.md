@@ -67,6 +67,10 @@ These examples are designed for teaching and local experimentation. They
 illustrate architectural concepts but do not represent complete production
 configurations.
 
+## Source layout
+
+Application code lives under `app/`. Distributed examples group service-owned code in subpackages and keep shared technical infrastructure separate. Demo scripts and tests live outside the application package.
+
 ## License
 
 This repository is released under the [MIT License](LICENSE).

@@ -1,19 +1,19 @@
 services:
   order:
-    build: ./order_service
+    build: ./app/order_service
     ports: ["8601:8001"]
   kitchen:
-    build: ./kitchen_service
+    build: ./app/kitchen_service
     ports: ["8602:8002"]
   delivery:
-    build: ./delivery_service
+    build: ./app/delivery_service
     ports: ["8603:8003"]
   accounting:
-    build: ./account_service
+    build: ./app/account_service
     ports: ["8604:8004"]
 
   strawberry:
-    build: ./graphql_gateway_strawberry
+    build: ./app/graphql_gateway_strawberry
     ports: ["9006:9000"]
     environment: &service_urls
       ORDER_SERVICE_URL: http://order:8001
@@ -23,7 +23,7 @@ services:
     depends_on: [order, kitchen, delivery, accounting]
 
   ariadne:
-    build: ./graphql_gateway_ariadne
+    build: ./app/graphql_gateway_ariadne
     ports: ["9106:9000"]
     environment: *service_urls
     depends_on: [order, kitchen, delivery, accounting]
