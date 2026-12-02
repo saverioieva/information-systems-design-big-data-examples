@@ -13,8 +13,6 @@ from typing import Any
 from eventsourcing.domain import Aggregate, Snapshot, event
 from eventsourcing.persistence import Mapper, JSONTranscoder, UUIDAsHex, DatetimeAsISO, DecimalAsStr, StoredEvent
 
-from eventsourcing.utils import register_topic
-
 from app.query.projection_rules import changes_for
 
 
@@ -64,9 +62,3 @@ def load_snapshot(document: dict[str, Any]) -> SourceProjection:
                          state=json.dumps(document["state"]).encode("utf-8"))
     return mapper().to_domain_event(stored).mutate(None)
 
-
-# Existing MongoDB snapshots retain the old aggregate topic.
-
-register_topic("lab.projection_snapshot:SourceProjection", SourceProjection)
-register_topic("lab.projection_snapshot:SourceProjection.Created", SourceProjection.Created)
-register_topic("lab.projection_snapshot:SourceProjection.Observed", SourceProjection.Observed)

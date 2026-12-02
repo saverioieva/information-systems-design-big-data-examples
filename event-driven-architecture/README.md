@@ -53,7 +53,7 @@ Event Sourcing is an architectural pattern, not a particular library. All Postgr
 
 In Labs 5–7 the authoritative tables are `labapplication_events` and `labapplication_snapshots`; `events` and `aggregate_heads` are read-only views. The standalone Orders lab uses `orderapplication_events` and `orderapplication_snapshots`. `originator_id` is the aggregate identity, distinct from an individual `event_id`, message ID or correlation ID. Run `make inspect-snapshots` after the Saga happy path. `make test-postgres` uses a disposable database for a real transactional rollback test.
 
-MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in CQRS it holds only derived current state and query-side aggregate snapshots. The CQRS lab's event token checks read-your-writes for a specified Integration Event; its offline checkpoint rebuild restores query-side snapshots and replays the Kafka tail (`make demo-consistency-token`, `make demo-snapshot-rebuild`). The [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) reuses that backend and token contract.
+MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; in CQRS it holds only derived state. Lab 7 separates the clean `order_history` view, `aggregate_snapshots`, `projection_metadata` and `projection_checkpoints` in a single-node replica set. A local MongoDB transaction protects the live updates; the snapshots are periodic and are built by the query handler, not sent by producers. The CQRS lab's event token checks read-your-writes for a specified Integration Event; its offline checkpoint rebuild restores query-side snapshots and replays the Kafka tail (`make demo-consistency-token`, `make demo-snapshot-rebuild`). The [GraphQL capstone](../external-api-patterns/graphql-saga-cqrs/) reuses that backend and token contract.
 
 **Upgrade:** the older explicit SQL Saga stores are not schema-compatible. Start a fresh Compose project or back up and reset disposable volumes before the new labs; no automatic migration is provided.
 
@@ -69,7 +69,7 @@ MongoDB plays two different roles: in Lab 4 it is an authoritative Event Store; 
 
 **Lab 6: Event-sourced Saga Orchestration.** Five services, each with an independent PostgreSQL Event Store: Order, Accounting, Kitchen, Delivery and Saga Orchestrator. RabbitMQ carries commands and replies; **dedicated participant Saga handlers translate broker requests into typed local Aggregate commands**, while event-sourced Saga events and local Outbox/Inbox records enable recovery and safe duplicate deliveries. **`make demo-reply-pseudo-event`** adds Richardson's optional slide-28 technique: Accounting records `SagaReplyRequestedEvent` in its own Event Store and a restartable event subscriber publishes the reply; normal demos keep the Transactional Outbox. The pure domain decisions and recorder extension make the course slides' `process()`/`apply()` mechanics and local transaction boundary visible.
 
-**Lab 7: Event-Sourced Order History Service (CQRS, Kafka and MongoDB).** This includes the full Lab 6 orchestration workflow, including retriable Delivery creation, and adds an external Order History Service with **its own MongoDB**, receiving business Integration Events from a **Kafka topic** via a reliable RabbitMQ-to-Kafka bridge. Compare `/find-order/{id}/composition` (four live HTTP calls per request) with `/find-order/{id}/cqrs` (one MongoDB document read). MongoDB stores the denormalized current order view, not an event history. `make demo-outage` illustrates API Composition's availability problem. `make rebuild-projection` resets the **Kafka consumer group's offsets** to the earliest retained records and reconstructs MongoDB. No circuit breaker is implemented; those mitigations were covered earlier.
+**Lab 7: Event-Sourced Order History Service (CQRS, Kafka and MongoDB).** This includes the full Lab 6 orchestration workflow, including retriable Delivery creation, and adds an external Order History Service with **its own MongoDB**, receiving business Integration Events from a **Kafka topic** via a reliable RabbitMQ-to-Kafka bridge. Compare `/find-order/{id}/composition` (four live HTTP calls per request) with `/find-order/{id}/cqrs` (local MongoDB view and metadata, no source HTTP calls). MongoDB stores the denormalized current order view, not an event history. `make demo-outage` illustrates API Composition's availability problem. `make rebuild-projection` resets the **Kafka consumer group's offsets** to the earliest retained records and reconstructs MongoDB. No circuit breaker is implemented; those mitigations were covered earlier.
 
 ## Architecture: Kafka and CDC integration
 
@@ -233,6 +233,8 @@ make down
 
 ### Lab 7 - Order History Service (Kafka + MongoDB CQRS)
 
+**Upgrade:** if you ran the earlier embedded-document version, run `make reset` from Lab 7 before `make up`. This deletes all volumes of that lab. No migration is provided; reset the GraphQL capstone separately if used.
+
 ```bash
 cd ../event-sourced-cqrs-query-service
 make up
@@ -241,10 +243,13 @@ make demo-delivery-retry
 make demo-delivery
 make demo-outage
 make rebuild-projection
+make demo-consistency-token
+make demo-snapshot-rebuild
+make test-mongo
 make down
 ```
 
-The **Order History Service** is externally available at <http://localhost:8215/docs>. It owns an independent **MongoDB read model**; the command-side services have five PostgreSQL Event Stores (including Delivery and Saga). Kafka UI is at <http://localhost:8087>, Adminer at <http://localhost:8184>, and Mongo Express at <http://localhost:8187>. Follow the [guided CQRS walkthrough](event-sourced-cqrs-query-service/README.md#browse-the-cqrs-read-model-using-mongo-express) to inspect the same order across the source Event Stores, Kafka and the MongoDB projection. The demo compares four live internal HTTP calls with one local MongoDB document query. MongoDB stores the materialized state, while original events remain in the source Event Stores and Integration Events are available in Kafka. Delivery Swagger is at <http://localhost:8216/docs>; run `make demo-delivery` to see the delivery stream and projection evolve. Run Labs 6 and 7 separately because their Order, Accounting, Kitchen and Orchestrator host ports overlap. Lab 5 is also standalone and has its own ports.
+The **Order History Service** is externally available at <http://localhost:8215/docs>. It owns an independent **MongoDB read model**; the command-side services have five PostgreSQL Event Stores (including Delivery and Saga). Kafka UI is at <http://localhost:8087>, Adminer at <http://localhost:8184>, and Mongo Express at <http://localhost:8187>. Follow the [guided CQRS walkthrough](event-sourced-cqrs-query-service/README.md#browse-the-cqrs-read-model-using-mongo-express) to inspect the same order across the source Event Stores, Kafka and the MongoDB projection. The demo compares four live internal HTTP calls with a local snapshot-consistent MongoDB query of view and metadata. MongoDB stores the materialized state, while original events remain in the source Event Stores and Integration Events are available in Kafka. Delivery Swagger is at <http://localhost:8216/docs>; run `make demo-delivery` to see the delivery stream and projection evolve. Run Labs 6 and 7 separately because their Order, Accounting, Kitchen and Orchestrator host ports overlap. Lab 5 is also standalone and has its own ports.
 
 ## What to observe
 

@@ -80,7 +80,7 @@ rebuild-projection:
 	docker compose run --rm --no-deps --build --entrypoint python demo -m scripts.compare --scenario compare-last
 
 inspect-query:
-	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.find({}, {_id:1, order_status:1, payment_status:1, kitchen_status:1, delivery_status:1, source_versions:1, processed_message_ids:1, revision:1, updated_at:1}).limit(10).forEach(printjson)'
+	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.order_history.find({}).limit(10).forEach(printjson)'
 
 kafka-info:
 	docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --describe --topic orders.integration
@@ -142,3 +142,14 @@ demo-snapshot-rebuild:
 .PHONY: test-postgres
 test-postgres:
 	docker compose run --rm --build --no-deps --entrypoint python -e TEST_DATABASE_URL=postgresql://demo:demo@order-db:5432/events unit-tests -m pytest -q tests/test_framework_postgres.py
+
+.PHONY: inspect-query-metadata inspect-query-snapshots test-mongo
+inspect-query-metadata:
+	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.projection_metadata.find({}).limit(10).forEach(printjson)'
+
+inspect-query-snapshots:
+	docker compose exec -T history-db mongosh --quiet order_history --eval 'db.aggregate_snapshots.find({}).limit(10).forEach(printjson)'
+
+# Real replica-set transactions, using a fresh disposable database per test.
+test-mongo:
+	docker compose run --rm --build --no-deps -e 'TEST_MONGODB_URI=mongodb://history-db:27017/?replicaSet=rs0&directConnection=true' --entrypoint python unit-tests -m pytest -q tests/test_mongo_projection.py

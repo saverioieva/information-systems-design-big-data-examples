@@ -63,7 +63,7 @@ async def find_order_by_composition(order_id: str):
 
 @router.get("/find-order/{order_id}/cqrs")
 def find_order_by_cqrs(order_id: str, request: Request, event_id: str | None = None):
-    """One MongoDB document read; no synchronous dependency on the source APIs."""
+    """Local snapshot-consistent MongoDB read; no source API calls."""
     start = time.perf_counter()
     try:
         view = (request.app.state.query_store.find_order(order_id, event_id=event_id)
@@ -81,8 +81,7 @@ def find_order_by_cqrs(order_id: str, request: Request, event_id: str | None = N
 def reset_projection(request: Request):
     if os.getenv("LAB_ADMIN_ENABLED", "0") != "1":
         raise HTTPException(status_code=403, detail="Demo admin endpoint disabled")
-    request.app.state.query_store.reset()
-    return {"reset": True, "note": "Authoritative Event Stores were not changed"}
+    raise HTTPException(status_code=409, detail="Use make rebuild-projection with History stopped; resetting live views alone would leave Kafka offsets inconsistent")
 
 
 @router.get("/internal/projection-stats")

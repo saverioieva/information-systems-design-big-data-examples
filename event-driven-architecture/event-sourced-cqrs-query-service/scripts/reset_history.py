@@ -2,6 +2,9 @@
 from app.query.read_model import QueryStore
 
 store = QueryStore()
-store.ensure_schema()
-store.reset()
-print("Cleared derived MongoDB history documents; source Event Stores untouched")
+try:
+    store.ensure_schema()
+    store.reset()
+    print("Cleared live view, metadata and local snapshots; source Event Stores untouched")
+finally:
+    store.client.close()

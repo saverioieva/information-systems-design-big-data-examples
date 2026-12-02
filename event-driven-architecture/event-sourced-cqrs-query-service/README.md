@@ -5,7 +5,7 @@ This laboratory extends [Event-Sourced Saga Orchestration](../event-sourced-saga
 The use case is the **same `findOrder(orderId)` query**, implemented in two ways:
 
 1. **API Composition**: the external History Service calls the internal Order, Accounting, Kitchen and Delivery REST APIs **on every request**. Those calls are affected by network latency, timeouts, partial outages and mixed-time snapshots; we recap circuit breakers and other mitigation approaches rather than reimplementing them.
-2. **CQRS**: the History Service reads **one MongoDB document**, asynchronously materialized from Kafka events. It is independent of source-service availability at query time, but may lag behind the authoritative events.
+2. **CQRS**: the History Service reads **one local materialized business view** and its metadata in a snapshot-consistent MongoDB transaction, asynchronously maintained from Kafka events. It is independent of source-service availability at query time, but may lag behind the authoritative events.
 
 The MongoDB projection stores **current query state**, not an event log. This is a simplified Order History Service inspired by the query-only service discussed in *Microservices Patterns* (Richardson): its sources are Order, Accounting, Kitchen and Delivery. The Saga Orchestrator owns its own stream but does not publish query-side Integration Events.
 
@@ -67,7 +67,7 @@ There are **six physically separate databases**: five PostgreSQL instances with 
 - Every participant appends its domain events and its outgoing Integration Event into the **same local PostgreSQL transaction** (Outbox pattern).
 - The existing Outbox relays publish those selected notifications to RabbitMQ. A **durable bridge queue** receives only `integration.#` messages; the bridge publishes each record to Kafka with **`key=order_id`** and acknowledges RabbitMQ **only after Kafka delivery confirmation**.
 - **Kafka** retains records in the `orders.integration` topic (3 partitions). The History Service is a separate consumer group, `order-history-view`, and explicitly commits partition offsets **only after the MongoDB projection update succeeds**.
-- Crash/retry can still cause **duplicate Kafka records**: the History projection uses message IDs to ignore duplicates and per-source stream versions to reject stale **state** updates, atomically inside the same MongoDB order document. Producer idempotence alone does not provide end-to-end exactly-once semantics.
+- Crash/retry can still cause **duplicate Kafka records**: the History projection uses message IDs to ignore duplicates and per-source stream versions to reject stale **state** updates, atomically across the three live MongoDB collections in one local transaction. Producer idempotence alone does not provide end-to-end exactly-once semantics.
 
 The bridge demonstrates incremental integration of a new event-streaming platform into an existing RabbitMQ-based system, without changing the source services to publish to Kafka directly. Debezium and Transaction Log Tailing are valid alternatives, explored separately in the CDC lab; neither the bridge nor Kafka is required by CQRS.
 
@@ -127,6 +127,8 @@ The delivery ID is the order UUID in this lab. An existing delivery is not creat
 
 ## Run the demo
 
+**Upgrading from an earlier version?** Run `make reset` once in this project before `make up`. This intentionally deletes all its PostgreSQL, MongoDB, RabbitMQ, Kafka and demo volumes; no migration is provided. If you also used the GraphQL capstone, reset that separate Compose project from its own directory. Do not reset unrelated labs.
+
 Requirements: Docker Compose v2, `make`, and enough RAM for **five PostgreSQL containers, MongoDB, Kafka and RabbitMQ**. Stop the previous Saga lab first because host ports overlap.
 
 ```bash
@@ -144,6 +146,7 @@ make demo-outage
 make demo-catchup
 make rebuild-projection
 make test
+make test-mongo
 make down
 ```
 
@@ -158,8 +161,7 @@ GET /find-order/{order_id}/cqrs          # local MongoDB projection
 
 ### Updating from the previous workflow
 
-The new framework-backed storage schema is incompatible with the earlier explicit SQL Event Store. The workflow also has its revised event vocabulary and routing. It is not a data migration for older runs. Use a fresh lab project for the revised exercises. To keep your old volumes, first run `make down` using the previous project name, then export a new `COMPOSE_PROJECT_NAME` (for example `saga-orchestration-framework`, `saga-choreography-framework`, or `cqrs-framework`) in the same shell before running any Make targets. Alternatively, if the previous data is disposable, run `make reset` **once** before `make up`. `make reset` deletes the project's persisted database and broker volumes. Do not mix old pending messages or offsets with the new workflow.
-For ordinary source-only updates, `make up` rebuilds the service images and comparison targets rebuild the tools-profile `demo` image (`--build`). If needed, use `docker compose build demo`. Rebuilding images alone does not migrate old event streams or pending messages.
+The previous embedded MongoDB document layout is not supported. The current lab uses a single-node MongoDB replica set (`rs0`), initialized by the container health check, and separates the read view, snapshots and processing metadata. Start with empty volumes using `make reset` as above; there is no compatibility/migration path. For later ordinary code-only updates, `make up` rebuilds the service images and the demo targets rebuild their tools image (`--build`).
 
 Use **Kafbat Kafka UI** at **<http://localhost:8087>** to inspect `orders.integration`, its three partitions, keyed records, the `order-history-view` group and lag. RabbitMQ Management remains at **<http://localhost:15683>** (`lab` / `lab`). The source-service Swagger ports are `8211` (Order), `8212` (Accounting), `8213` (Kitchen), `8214` (Orchestrator), and `8216` (Delivery).
 
@@ -233,12 +235,11 @@ Open <http://localhost:8187>, choose database `order_history` and collection `or
   "order_status": "APPROVED",
   "payment_status": "AUTHORIZED",
   "kitchen_status": "APPROVED",
-  "delivery_status": "CREATED",
-  "source_versions": {"order": 2, "accounting": 2, "kitchen": 2, "delivery": 1}
+  "delivery_status": "CREATED"
 }
 ```
 
-The document also contains the denormalized `consumer_id`, `restaurant_id`, `total`, deduplication IDs, revision and update time. It does not contain a timeline. In History Swagger (<http://localhost:8215/docs>), execute both `GET /find-order/{order_id}/composition` and `GET /find-order/{order_id}/cqrs` with the same UUID. The live strategy calls the four business services; the CQRS strategy reads a single MongoDB document. Compare their business fields and `queried_services`, not just latency.
+The document also contains `_id`, `consumer_id`, `restaurant_id` and `total`, and **nothing else**. Open `projection_metadata` with the same `_id` for `source_versions` (expected `order: 2`, `accounting: 2`, `kitchen: 2`, `delivery: 1`), `processed_message_ids`, `revision`, `updated_at` and any pending observations. Open `aggregate_snapshots` with the same `_id` to inspect the local framework snapshots under `sources`. There is no timeline. In History Swagger (<http://localhost:8215/docs>), execute both `GET /find-order/{order_id}/composition` and `GET /find-order/{order_id}/cqrs` with the same UUID. The live strategy calls the four business services; the CQRS strategy reads the local view and metadata within one MongoDB snapshot transaction. Compare their business fields and `queried_services`, not just latency.
 
 ## Backward recovery versus forward recovery
 
@@ -263,7 +264,7 @@ After `make demo-comparison`, use the successful UUID in Delivery Swagger (<http
 3. `POST /deliveries/{order_id}/complete` returns `COMPLETED`, version 3.
 4. Retry a successful transition and inspect `GET /events/{order_id}`: only `DeliveryCreated`, `DeliveryStarted`, and `DeliveryCompleted` exist.
 5. In Kafka UI inspect `integration.delivery.created`, `integration.delivery.started`, and `integration.delivery.completed`, keyed by the UUID.
-6. In Mongo Express refresh the same document. `delivery_status` becomes `COMPLETED`, `source_versions.delivery` becomes 3. Other business fields are unchanged; there is no event timeline in MongoDB.
+6. In Mongo Express refresh the same document. `delivery_status` becomes `COMPLETED` in `order_history`; in `projection_metadata`, `source_versions.delivery` becomes 3. Other business fields are unchanged; there is no event timeline in MongoDB.
 7. In History Swagger compare both query strategies. In Saga Swagger confirm that the original Saga is still `COMPLETED`, version 14. The two later delivery commands do not call the orchestrator.
 
 Run `make demo-delivery` for the automated version, including the projection checks.
@@ -295,9 +296,9 @@ sequenceDiagram
     end
     H-->>Client: Join four live responses
     Client->>H: findOrder(id) / cqrs
-    H->>Mongo: findOne(_id = orderId)
-    Mongo-->>H: Precomputed order view
-    H-->>Client: One local document result
+    H->>Mongo: Snapshot transaction: view + metadata by orderId
+    Mongo-->>H: Precomputed order view + metadata
+    H-->>Client: One local query result
 ```
 
 Each composition HTTP call has a bounded **1.5-second timeout**. It returns HTTP **503** if an internal dependency is unavailable, and does **not** implement circuit breakers, retries or a distributed consistent snapshot. Those are already covered in previous labs and can be recapped briefly.
@@ -326,16 +327,16 @@ sequenceDiagram
     Kafka-->>B: Broker delivery confirmation
     B->>R: ACK only after Kafka confirmation
     Kafka->>H: Poll event by group / partition offset
-    H->>Mongo: Atomic update of order document and source checkpoint
+    H->>Mongo: Transaction: update view, metadata and snapshot if due
     Mongo-->>H: Commit OK
     H->>Kafka: Commit Kafka offset
 ```
 
 Each `order_history` MongoDB document contains a **denormalized current-state view**: `order_status`, `payment_status`, `kitchen_status`, `delivery_status`, `consumer_id`, `restaurant_id`, and `total`. For example, after a successful Saga, the business statuses indicate success (`APPROVED`, `AUTHORIZED`, `APPROVED`, `CREATED`). The projection may lag at any intermediate state, including `NOT_STARTED` for Delivery. These fields are updated as Integration Events arrive, rather than assembled from source APIs at query time.
 
-The document also contains the latest query-side `aggregate_snapshots` and technical metadata: `processed_message_ids` (deduplication), `source_versions` (one checkpoint per source Aggregate), `revision` (optimistic concurrency counter), and `updated_at`. Projection updates use an atomic conditional **single-document compare-and-swap**. A duplicate message does not increment the revision; a delayed older record cannot overwrite newer state, although a late creation event can fill missing order metadata. No multi-document transaction is needed for this one-order read model. The internal projection statistics count orders and distinct processed messages, not stored events.
+Technical state lives separately in `projection_metadata` and `aggregate_snapshots`. The consumer uses one MongoDB replica-set transaction to update the view, exact-event deduplication marker, source versions, observation tail and any due snapshot. A duplicate message does not increment the revision; a delayed older record cannot overwrite newer state, although a late creation event can fill missing order metadata. MongoDB retries transient transaction write conflicts. Kafka commits its offset only after the transaction succeeds. The query reads the view and metadata using one snapshot transaction, so the exact-event check cannot observe a newer metadata state than the view. The internal projection statistics count orders and distinct processed messages, not stored events. No distributed transaction or additional database is introduced; all four collections belong to History's own MongoDB database.
 
-**Storage boundaries:** PostgreSQL owns the authoritative domain events, Kafka retains the Integration Events used for streaming and replay, and MongoDB stores the current state needed by the query. The read model does not copy the event history. The in-document message-ID list is deliberately simple and grows with distinct messages; a production system would need a deduplication retention strategy or a separate Inbox, taking atomicity and MongoDB's document size limit into account.
+**Storage boundaries:** PostgreSQL owns the authoritative domain events, Kafka retains the Integration Events used for streaming and replay, and MongoDB stores the current state needed by the query. The read model does not copy the event history. The message-ID list in `projection_metadata` is deliberately simple and grows with distinct messages; a production system would need a deduplication retention strategy or a separate Inbox, taking atomicity and MongoDB's document size limit into account.
 
 ## Kafka retention, replay and catch-up
 
@@ -349,13 +350,13 @@ This stops the History Service, creates a new Saga order, and starts History aga
 make rebuild-projection
 ```
 
-This **stops the Kafka consumer**, clears **only** MongoDB's derived history documents, resets `order-history-view`'s Kafka offsets to the **earliest retained positions**, and starts the consumer again to rebuild the projection. The five PostgreSQL Event Stores are **untouched**. Run `make demo-comparison` at least once before this command so the consumer group has committed offsets.
+This **stops the Kafka consumer**, clears **only** MongoDB's three live derived collections (retaining any saved checkpoint), resets `order-history-view`'s Kafka offsets to the **earliest retained positions**, and starts the consumer again to rebuild the projection. The five PostgreSQL Event Stores are **untouched**. Run `make demo-comparison` at least once before this command so the consumer group has committed offsets.
 
-**Critical limitation:** Kafka retention is finite unless configured otherwise. Replaying from the earliest *retained* Kafka offset can reconstruct a complete view only while the required Integration Event history is still available. A production rebuild needs a retained authoritative event archive, a durable source replay mechanism, or a coordinated snapshot/backfill strategy. This differs from the **unbounded local Event Store stream replay** demonstrated in lab 02.
+**Critical limitation:** Kafka retention is finite unless configured otherwise. Replaying from the earliest *retained* Kafka offset can reconstruct a complete view only while the required Integration Event history is still available. A production rebuild needs a retained authoritative event archive, a durable source replay mechanism, or a coordinated snapshot/backfill strategy. This differs from the local authoritative Event Store replay demonstrated in the Event-Sourced Orders lab.
 
 ## Exact-event consistency tokens (read-your-writes)
 
-The command returns `event_id`, the UUID of its committed Domain Event. The same UUID becomes `message_id` in the Integration Event. A no-op retry returns the latest existing event ID, not an invented event. The query checks the marker and the view in a **single MongoDB document read**.
+The command returns `event_id`, the UUID of its committed Domain Event. The same UUID becomes `message_id` in the Integration Event. A no-op retry returns the latest existing event ID, not an invented event. The query checks the marker and the view within a **single snapshot-consistent MongoDB transaction**.
 
 ```bash
 make demo-consistency-token
@@ -367,11 +368,11 @@ The automated demo pauses and resumes only `stream-bridge`, not the Query API. T
 {"detail": {"code": "PROJECTION_NOT_READY", "event_id": "<EVENT_ID>", "retryable": true}}
 ```
 
-Without a token the original eventually consistent semantics remain (404 if no view, possibly stale 200 otherwise). A token proves only that the specified event for that order has been incorporated; it does not wait for Saga completion, unrelated events or a globally consistent snapshot. Unknown/mismatched IDs also return 409; clients should bound their retries. In Kafka UI compare the token with the Integration Event `message_id`. In Mongo Express inspect `processed_message_ids`.
+Without a token the original eventually consistent semantics remain (404 if no view, possibly stale 200 otherwise). A token proves only that the specified event for that order has been incorporated; it does not wait for Saga completion, unrelated events or a globally consistent snapshot. Unknown/mismatched IDs also return 409; clients should bound their retries. In Kafka UI compare the token with the Integration Event `message_id`. In Mongo Express inspect `projection_metadata.processed_message_ids`.
 
 ## Query-side aggregate snapshots and incremental rebuild
 
-The Kafka handler in `app/query/kafka_worker.py` passes **incremental** Integration Events to `QueryStore.project()`. Producers do not send snapshots. [`app/query/projection_snapshot.py`](app/query/projection_snapshot.py) defines a local `SourceProjection` aggregate per source and order. The handler restores its latest framework `Snapshot`, applies the next observation, updates the projected fields, and saves a new snapshot. Source versions and the local framework version are distinct. The `aggregate_snapshots` field holds at most one snapshot per source; the same conditional MongoDB update stores the view, snapshot, deduplication ID and revision. Kafka offsets are committed only after that succeeds. There is no event timeline or replicated authoritative Event Store.
+The Kafka handler in `app/query/kafka_worker.py` passes **incremental** Integration Events to `QueryStore.project()`. Producers do not send snapshots. [`app/query/projection_snapshot.py`](app/query/projection_snapshot.py) defines a local `SourceProjection` aggregate per source and order. The handler restores its latest framework `Snapshot`, replays the short pending observation tail, applies the new event and materializes the fields. It takes a snapshot on the first observation and at every second observation thereafter (observations 1, 2, 4, 6, etc.; the local creation event is not counted). Between snapshots, `projection_metadata.pending_observations` holds at most one observation per source. Source versions and the local framework version are distinct. All updates commit in one MongoDB transaction. There is no unbounded event timeline or replicated authoritative Event Store.
 
 This lab's out-of-order rule is safe for its specific status-replacement events and immutable order-creation metadata; arbitrary incremental deltas require gap detection and recovery. The query-side snapshot contains only query-relevant source state, not the producer's private aggregate. It is not the PostgreSQL snapshot used to accelerate command-side replay.
 
@@ -381,11 +382,16 @@ make demo-snapshot-rebuild
 
 The demo creates an approved order, captures an offline checkpoint, starts and completes its delivery, then rebuilds the view from that checkpoint and the subsequent Kafka records. Inspect Mongo Express (`http://localhost:8187`), database `order_history`:
 
-- `order_history`: current materialized state and per-source snapshots.
-- `aggregate_snapshots`: one checkpoint generation of local source snapshots and deduplication metadata, without copied business view columns.
-- `projection_checkpoints`: active generation and next committed Kafka offset per partition.
+| Collection | Responsibility |
+|---|---|
+| `order_history` | Clean denormalized business view, keyed by order UUID. |
+| `aggregate_snapshots` | Latest periodic `eventsourcing` snapshot per source, grouped by order UUID under `sources`. |
+| `projection_metadata` | Source versions, processed message IDs, bounded pending observations, revision and update time, keyed by order UUID. |
+| `projection_checkpoints` | Active manifest (`_id: "active"`) with Kafka offsets and one saved snapshot document per order in the active generation. |
 
-`make snapshot-projection` stops History briefly, saves all local source snapshots and the committed next offsets, then resumes History. `make rebuild-from-snapshots` stops History, validates the checkpoint and Kafka retention, reconstructs the derived view, resets offsets to the checkpoint positions and restarts History to consume the tail. It compares the last demo order against live services. A record applied before shutdown but not committed can be replayed safely because the snapshot also preserves exact message IDs. If restore fails, History is intentionally left stopped; rerun the restore or perform a full replay only if all required Kafka records remain. Never manually reset offsets while the consumer is running. This is a coordinated offline teaching checkpoint, not a distributed atomic backup or an online projection migration; large deployments need streaming/batched checkpoints and retention planning.
+Use `make inspect-query`, `make inspect-query-metadata` and `make inspect-query-snapshots` to inspect these responsibilities separately. `make test-mongo` runs the real replica-set integration tests against disposable databases, including rollback, periodic snapshot/tail replay, deduplication and exact-event consistency. Ordinary `make test` skips those integration tests unless `TEST_MONGODB_URI` is supplied.
+
+`make snapshot-projection` stops History briefly, forces fresh checkpoint snapshots (including pending observations) and saves the committed next offsets, then resumes History. `make rebuild-from-snapshots` stops History, validates the checkpoint and Kafka retention, reconstructs the derived view, resets offsets to the checkpoint positions and restarts History to consume the tail. It compares the last demo order against live services. A record applied before shutdown but not committed can be replayed safely because the snapshot also preserves exact message IDs. If restore fails, History is intentionally left stopped; rerun the restore or perform a full replay only if all required Kafka records remain. Never manually reset offsets while the consumer is running. This is a coordinated offline teaching checkpoint, not a distributed atomic backup or an online projection migration; large deployments need streaming/batched checkpoints and retention planning.
 
 ## What to inspect in the code
 
@@ -424,4 +430,4 @@ The demo creates an approved order, captures an offline checkpoint, starts and c
 The Saga state machine belongs to `app/orchestrator/application.py`.
 The independent query-side projection, Kafka consumer, snapshot logic and query HTTP adapter live under `app/query/`; the RabbitMQ-to-Kafka bridge lives under `app/stream_bridge/`.
 
-The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. Back up existing data before testing the upgrade; no SQL migration or reset is intended for volumes already using the framework-backed store.
+The previous framework topic names are registered as compatibility aliases for persisted events and snapshots. The class names, PostgreSQL table names, Compose service names, environment variables and message contracts are unchanged. Rebuild images after updating the source. The MongoDB collection layout changed in this revision: run `make reset` once before starting it with old volumes. No migration is implemented.

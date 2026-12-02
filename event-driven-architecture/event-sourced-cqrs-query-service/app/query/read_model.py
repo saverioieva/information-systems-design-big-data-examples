@@ -1,8 +1,9 @@
-"""MongoDB Order History read model.
+"""Clean MongoDB view, local framework snapshots and projection metadata.
 
-An order and its per-source version checkpoints live in ONE Mongo document.
-One conditional document update atomically records each delivered Integration
-Event ID and evolves the materialized state for new source versions.
+The three live collections are updated in one replica-set transaction. Kafka
+commits its offset only after the transaction succeeds. Snapshots are taken
+on the first and each even-numbered observation of each source;
+metadata keeps only the short incremental tail since the latest snapshot.
 """
 from __future__ import annotations
 
@@ -12,137 +13,176 @@ import os
 from uuid import uuid4
 
 from pymongo import MongoClient
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import CollectionInvalid
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
+from pymongo.read_preferences import ReadPreference
 
 from app.query.projection_snapshot import SourceProjection, take_snapshot, load_snapshot
-
-
 from app.query.projection_rules import ProjectionNotReady, changes_for
 
-
 SOURCES = ("order", "accounting", "kitchen", "delivery")
+SNAPSHOT_INTERVAL = 2
+DEFAULT_URI = "mongodb://history-db:27017/?replicaSet=rs0&directConnection=true"
 
 
 def empty_view(order_id):
     return {"_id": order_id, "consumer_id": None, "restaurant_id": None, "total": None,
             "order_status": "UNKNOWN", "payment_status": "NOT_STARTED",
-            "kitchen_status": "NOT_STARTED", "delivery_status": "NOT_STARTED",
-            "source_versions": {}, "processed_message_ids": [], "aggregate_snapshots": {},
-            "revision": 0, "updated_at": datetime.now(timezone.utc)}
+            "kitchen_status": "NOT_STARTED", "delivery_status": "NOT_STARTED"}
+
+
+def empty_metadata(order_id):
+    return {"_id": order_id, "source_versions": {}, "processed_message_ids": [],
+            "pending_observations": {}, "revision": 0, "updated_at": datetime.now(timezone.utc)}
+
+
+def restore_source(order_id, source, encoded, tail):
+    aggregate = load_snapshot(encoded) if encoded else SourceProjection(source, order_id)
+    if aggregate.source != source or aggregate.order_id != order_id:
+        raise RuntimeError("Query-side snapshot identity mismatch")
+    for observation in tail:
+        aggregate.observe(observation["version"], observation["kind"], observation["data"])
+    return aggregate
 
 
 class QueryStore:
-    def __init__(self, uri: str | None = None, client: Any | None = None):
+    def __init__(self, uri: str | None = None, client: Any | None = None,
+                 database: str | None = None):
         self.client = client if client is not None else MongoClient(
-            uri or os.getenv("MONGODB_URI", "mongodb://history-db:27017/"),
-            serverSelectionTimeoutMS=2500,
+            uri or os.getenv("MONGODB_URI", DEFAULT_URI), serverSelectionTimeoutMS=2500,
+            tz_aware=True,
         )
-        self.database = self.client[os.getenv("MONGODB_DATABASE", "order_history")]
+        self.database = self.client[database or os.getenv("MONGODB_DATABASE", "order_history")]
         self.orders = self.database["order_history"]
+        self.metadata = self.database["projection_metadata"]
         self.snapshots = self.database["aggregate_snapshots"]
         self.checkpoints = self.database["projection_checkpoints"]
 
+    def transaction(self, action):
+        with self.client.start_session() as session:
+            return session.with_transaction(action, read_concern=ReadConcern("snapshot"),
+                                            write_concern=WriteConcern("majority"),
+                                            read_preference=ReadPreference.PRIMARY)
+
     def ensure_schema(self) -> None:
-        self.client.admin.command("ping")
+        hello = self.client.admin.command("hello")
+        if not hello.get("setName") or not hello.get("isWritablePrimary"):
+            raise RuntimeError("History requires a writable MongoDB replica set")
+        # Explicit creation outside transactions, including on an empty database.
+        for collection in (self.orders, self.metadata, self.snapshots,
+                           self.checkpoints):
+            if collection.name not in self.database.list_collection_names():
+                try:
+                    self.database.create_collection(collection.name)
+                except CollectionInvalid:
+                    pass
+        if self.orders.find_one({"source_versions": {"$exists": True}}, {"_id": 1}):
+            raise RuntimeError("Old MongoDB layout: run make reset before make up")
         self.orders.create_index("consumer_id")
+        self.checkpoints.create_index([("generation", 1), ("order_id", 1)])
+
+    def _write_order(self, view, meta, sources, session):
+        order_id = view["_id"]
+        self.orders.replace_one({"_id": order_id}, view, upsert=True, session=session)
+        self.metadata.replace_one({"_id": order_id}, meta, upsert=True, session=session)
+        self.snapshots.replace_one({"_id": order_id}, {"_id": order_id, "sources": sources},
+                                   upsert=True, session=session)
 
     def project(self, envelope: dict[str, Any]) -> bool:
-        """Record each message once and update state only for newer source versions.
-
-        Kafka and RabbitMQ can redeliver events. Ordering is tracked PER source
-        Aggregate (order/accounting/kitchen/delivery), never across independent services.
-        """
-        kind = envelope["type"]
-        if not kind.startswith("integration."):
-            raise ValueError(f"Not an integration event: {kind}")
-        source = envelope["source"]
+        kind, source = envelope["type"], envelope["source"]
         if source not in SOURCES or not kind.startswith(f"integration.{source}."):
-            raise ValueError(f"Unknown integration event source: {source}")
-        order_id = envelope["order_id"]
-        version = int(envelope["version"])
+            raise ValueError(f"Unknown integration event: {kind}, source: {source}")
+        order_id, version = envelope["order_id"], int(envelope["version"])
         if version <= 0:
             raise ValueError("Source version must be positive")
-        changes_for(kind, envelope.get("data", {}))  # validate before inserting a placeholder
-        for _ in range(20):
-            current = self.orders.find_one({"_id": order_id})
-            if current is None:
-                try:
-                    self.orders.insert_one(empty_view(order_id))
-                except DuplicateKeyError:
-                    pass  # Another concurrent worker created this document.
-                continue
-            if envelope["message_id"] in current.get("processed_message_ids", []):
+        data = envelope.get("data", {})
+        changes_for(kind, data)  # validate before opening transaction
+
+        def apply(session):
+            view = self.orders.find_one({"_id": order_id}, session=session)
+            meta = self.metadata.find_one({"_id": order_id}, session=session)
+            snapshots = self.snapshots.find_one({"_id": order_id}, session=session)
+            if not (view is None and meta is None and snapshots is None):
+                if view is None or meta is None or snapshots is None:
+                    raise RuntimeError("Incomplete projection; restore checkpoint or rebuild")
+            view = view if view is not None else empty_view(order_id)
+            meta = meta if meta is not None else empty_metadata(order_id)
+            sources = snapshots["sources"] if snapshots is not None else {}
+            if envelope["message_id"] in meta["processed_message_ids"]:
                 return False
-            # Reconstruct only the local state of this source from its latest
-            # framework snapshot, then apply the new incremental observation.
-            previous = current.get("aggregate_snapshots", {}).get(source)
-            if previous is None and current.get("source_versions", {}).get(source, 0):
-                raise RuntimeError("Legacy projection lacks aggregate snapshots; rebuild from Kafka")
-            aggregate = load_snapshot(previous) if previous else SourceProjection(source, order_id)
-            if aggregate.source != source or aggregate.order_id != order_id:
-                raise RuntimeError("Query-side snapshot identity mismatch")
-            aggregate.observe(version, kind, envelope.get("data", {}))
-            set_fields = {"updated_at": datetime.now(timezone.utc), **aggregate.fields,
-                          f"source_versions.{source}": aggregate.source_version,
-                          f"aggregate_snapshots.{source}": take_snapshot(aggregate)}
-            update = {
-                "$set": set_fields,
-                "$addToSet": {"processed_message_ids": envelope["message_id"]},
-                "$inc": {"revision": 1},
-            }
-            result = self.orders.update_one(
-                {"_id": order_id, "revision": current["revision"]}, update
-            )
-            if result.modified_count:
-                return True
-        raise RuntimeError("Concurrent MongoDB projection updates did not converge")
+            tail = meta["pending_observations"].get(source, [])
+            aggregate = restore_source(order_id, source, sources.get(source), tail)
+            if aggregate.source_version != meta["source_versions"].get(source, 0):
+                raise RuntimeError("Snapshot/tail version mismatch")
+            aggregate.observe(version, kind, data)
+            tail.append({"version": version, "kind": kind, "data": data})
+            observations = aggregate.version - 1  # version 1 is local Created
+            # Bound the tail between periodic snapshots.
+            snapshot_due = (source not in sources or observations % SNAPSHOT_INTERVAL == 0
+                            or len(tail) >= SNAPSHOT_INTERVAL)
+            if snapshot_due:
+                sources[source] = take_snapshot(aggregate)
+                meta["pending_observations"].pop(source, None)
+            else:
+                meta["pending_observations"][source] = tail
+            view.update(aggregate.fields)
+            meta["source_versions"][source] = aggregate.source_version
+            meta["processed_message_ids"].append(envelope["message_id"])
+            meta["revision"] += 1
+            meta["updated_at"] = datetime.now(timezone.utc)
+            # MongoDB retries transient write conflicts via with_transaction.
+            self.orders.replace_one({"_id": order_id}, view, upsert=True, session=session)
+            self.metadata.replace_one({"_id": order_id}, meta, upsert=True, session=session)
+            if snapshot_due:
+                self.snapshots.replace_one({"_id": order_id}, {"_id": order_id, "sources": sources},
+                                           upsert=True, session=session)
+            return True
+
+        return self.transaction(apply)
 
     def find_order(self, order_id: str, event_id: str | None = None) -> dict[str, Any] | None:
-        # Read the projection and the exact-event marker from ONE Mongo document.
-        document = self.orders.find_one({"_id": order_id})
-        if event_id is not None and (document is None or event_id not in document.get("processed_message_ids", [])):
-            raise ProjectionNotReady(event_id)
-        if document is None:
-            return None
-        return {
-            "order_id": document["_id"],
-            "consumer_id": document.get("consumer_id"),
-            "restaurant_id": document.get("restaurant_id"),
-            "total": document.get("total"),
-            "order_status": document.get("order_status"),
-            "payment_status": document.get("payment_status"),
-            "kitchen_status": document.get("kitchen_status"),
-            "delivery_status": document.get("delivery_status", "NOT_STARTED"),
-            "updated_at": document["updated_at"].isoformat(),
-            "source_versions": document.get("source_versions", {}),
-        }
+        # Preserve the REST/GraphQL response shape. A snapshot transaction reads
+        # both collections at the same instant, including the exact-event marker.
+        def read(session):
+            view = self.orders.find_one({"_id": order_id}, session=session)
+            meta = self.metadata.find_one({"_id": order_id}, session=session)
+            if event_id is not None and (meta is None or event_id not in meta["processed_message_ids"]):
+                raise ProjectionNotReady(event_id)
+            if view is None and meta is None:
+                return None
+            if view is None or meta is None:
+                raise RuntimeError("Incomplete projection; restore checkpoint or rebuild")
+            return {"order_id": order_id, **{key: value for key, value in view.items() if key != "_id"},
+                    "updated_at": meta["updated_at"].isoformat(),
+                    "source_versions": meta["source_versions"]}
+        return self.transaction(read)
 
     def save_checkpoint(self, topic: str, offsets: dict[str, int]) -> dict[str, Any]:
-        """Offline only: consumer must be stopped before reading offsets/docs.
-
-        The manifest is switched only after every snapshot has been copied.
-        A crash during creation leaves the previous complete generation usable.
-        """
-        generation = str(uuid4())
-        count = 0
-        for doc in self.orders.find({}):
-            sources = doc.get("aggregate_snapshots", {})
-            if set(sources) != set(doc["source_versions"]):
-                raise RuntimeError("Cannot checkpoint a legacy or incomplete source snapshot")
-            # Validate snapshot identity and versions before making it reusable.
-            for name, encoded in sources.items():
-                aggregate = load_snapshot(encoded)
-                if (aggregate.order_id != doc["_id"] or aggregate.source != name
-                        or aggregate.source_version != doc["source_versions"][name]):
+        """Offline: force fresh snapshots of all sources, including pending tails."""
+        generation, count = str(uuid4()), 0
+        for meta in self.metadata.find({}):
+            order_id = meta["_id"]
+            live = self.snapshots.find_one({"_id": order_id})
+            if live is None or set(live["sources"]) != set(meta["source_versions"]):
+                raise RuntimeError("Cannot checkpoint incomplete projection")
+            sources = {}
+            for name, encoded in live["sources"].items():
+                aggregate = restore_source(order_id, name, encoded, meta["pending_observations"].get(name, []))
+                if aggregate.source_version != meta["source_versions"][name]:
                     raise RuntimeError("Invalid source snapshot")
-            self.snapshots.insert_one({"generation": generation, "order_id": doc["_id"],
-                "sources": sources, "processed_message_ids": doc["processed_message_ids"],
-                "revision": doc["revision"], "updated_at": doc["updated_at"]})
+                sources[name] = take_snapshot(aggregate)
+            self.checkpoints.insert_one({"_id": f"{generation}:{order_id}",
+                "generation": generation, "order_id": order_id,
+                "sources": sources, "processed_message_ids": meta["processed_message_ids"],
+                "revision": meta["revision"], "updated_at": meta["updated_at"]})
             count += 1
+        if count != self.orders.count_documents({}):
+            raise RuntimeError("Cannot checkpoint incomplete projection")
         manifest = {"_id": "active", "generation": generation, "topic": topic,
                     "offsets": offsets, "orders": count, "created_at": datetime.now(timezone.utc)}
         self.checkpoints.replace_one({"_id": "active"}, manifest, upsert=True)
-        self.snapshots.delete_many({"generation": {"$ne": generation}})
+        self.checkpoints.delete_many({"generation": {"$ne": generation}, "order_id": {"$exists": True}})
         return manifest
 
     def active_checkpoint(self):
@@ -152,38 +192,36 @@ class QueryStore:
         return result
 
     def restore_checkpoint(self, manifest) -> int:
-        """Offline only: reconstruct view columns from local source snapshots.
-
-        Do not restart the consumer until its offsets have also been reset.
-        """
-        docs = list(self.snapshots.find({"generation": manifest["generation"]}))
+        """Offline: validate all checkpoint snapshots before replacing live state."""
+        docs = list(self.checkpoints.find({"generation": manifest["generation"], "order_id": {"$exists": True}}))
         if len(docs) != manifest["orders"]:
             raise RuntimeError("Incomplete snapshot generation")
         restored = []
         for doc in docs:
-            view = empty_view(doc["order_id"])
+            order_id = doc["order_id"]
+            view, meta = empty_view(order_id), empty_metadata(order_id)
             for name, encoded in doc["sources"].items():
-                aggregate = load_snapshot(encoded)
-                if aggregate.source != name or aggregate.order_id != doc["order_id"]:
-                    raise RuntimeError("Snapshot identity mismatch")
+                aggregate = restore_source(order_id, name, encoded, [])
                 view.update(aggregate.fields)
-                view["source_versions"][name] = aggregate.source_version
-            view.update(aggregate_snapshots=doc["sources"],
-                        processed_message_ids=doc["processed_message_ids"],
+                meta["source_versions"][name] = aggregate.source_version
+            meta.update(processed_message_ids=doc["processed_message_ids"],
                         revision=doc["revision"], updated_at=doc["updated_at"])
-            restored.append(view)
-        # All snapshots validated before clearing the live derived collection.
-        self.orders.delete_many({})
-        if restored:
-            self.orders.insert_many(restored)
+            restored.append((view, meta, doc["sources"]))
+        self.reset()
+        for view, meta, sources in restored:
+            self.transaction(lambda session: self._write_order(view, meta, sources, session))
         return len(restored)
 
     def reset(self) -> None:
-        """Lab-only: delete derived MongoDB documents, never source events."""
-        self.orders.delete_many({})
+        """Offline only: clear live derived state, retain the saved checkpoint."""
+        def clear(session):
+            for collection in (self.orders, self.metadata, self.snapshots):
+                collection.delete_many({}, session=session)
+        self.transaction(clear)
 
     def stats(self) -> dict[str, int]:
-        # Each distinct handled message increments revision in the same atomic update.
-        return {"orders": self.orders.count_documents({}),
-                "processed_messages": sum(doc.get("revision", 0)
-                                          for doc in self.orders.find({}, {"revision": 1}))}
+        def read(session):
+            return {"orders": self.orders.count_documents({}, session=session),
+                    "processed_messages": sum(doc.get("revision", 0) for doc in
+                                              self.metadata.find({}, {"revision": 1}, session=session))}
+        return self.transaction(read)

@@ -40,6 +40,8 @@ async def lifespan(app: FastAPI):
     worker.stop()
     if isinstance(db, EventStore):
         db.close()
+    elif isinstance(db, QueryStore):
+        db.client.close()
 
 
 app = FastAPI(title=f"Event-Sourced Saga + Order History — {ROLE}", lifespan=lifespan)

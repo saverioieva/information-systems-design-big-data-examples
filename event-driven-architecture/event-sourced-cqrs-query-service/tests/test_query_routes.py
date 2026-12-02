@@ -79,3 +79,11 @@ def test_required_event_token_is_reported_as_retryable_conflict():
         query_api.find_order_by_cqrs("o1", request, event_id="e1")
     assert exc.value.status_code == 409
     assert exc.value.detail == {"code": "PROJECTION_NOT_READY", "event_id": "e1", "retryable": True}
+
+
+def test_live_projection_reset_is_rejected(monkeypatch):
+    monkeypatch.setenv("LAB_ADMIN_ENABLED", "1")
+    with pytest.raises(HTTPException) as exc:
+        query_api.reset_projection(None)
+    assert exc.value.status_code == 409
+    assert "make rebuild-projection" in exc.value.detail

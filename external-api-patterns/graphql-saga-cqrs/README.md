@@ -36,10 +36,10 @@ flowchart TD
 - **GraphQL** defines the external API, not the transaction model. A mutation calls a backend command; it does not coordinate the Saga itself.
 - **Event Sourcing + Saga**: Order, Accounting, Kitchen and Saga Orchestrator use separate PostgreSQL Event Stores. Delivery owns a fifth. Its creation is the final retriable step of the create-order Saga; starting and completing a delivery are independent local commands.
 - **API Composition**: `order` calls Order; each selected `payment`, `kitchen`, `delivery` or `saga` field triggers a separate REST call. Unselected fields do not trigger those calls. Fields are nullable: a participant may not exist yet, or a downstream error may produce partial data.
-- **CQRS**: `orderView` calls the History Service once and reads a single MongoDB projection. The projection is asynchronous and contains current denormalized state, not a timeline.
+- **CQRS**: `orderView` calls the History Service once and reads the local MongoDB projection and its metadata. The projection is asynchronous and contains current denormalized state, not a timeline.
 - **Messaging**: the existing RabbitMQ-based backend uses its Transactional Outboxes; the Messaging Bridge selectively forwards `integration.#` messages to Kafka for read-side retention/replay. No Debezium or subscriptions are introduced here.
 
-**Event Store implementation:** the reused Chapter 5 backend uses Python `eventsourcing` for authoritative PostgreSQL events, replay and snapshots. Its custom recorder hook preserves local atomic Inbox/Outbox writes. MongoDB remains a derived CQRS read model, including query-side aggregate snapshots. The gateways access only HTTP APIs; neither gateway reads databases directly. See the [Chapter 5 implementation notes](../../event-driven-architecture/README.md#event-sourcing-with-reliable-messaging).
+**Event Store implementation:** the reused Chapter 5 backend uses Python `eventsourcing` for authoritative PostgreSQL events, replay and snapshots. Its custom recorder hook preserves local atomic Inbox/Outbox writes. MongoDB remains a derived CQRS store: the `order_history` materialized business view is separate from periodic `aggregate_snapshots`, `projection_metadata` and `projection_checkpoints`. A single-node replica set provides local transactions across the live collections. The gateways access only HTTP APIs; neither gateway reads databases directly. See the [Chapter 5 implementation notes](../../event-driven-architecture/README.md#event-sourcing-with-reliable-messaging).
 
 ## 1. Start the entire stack
 
@@ -48,6 +48,8 @@ Requirements: Docker Engine/Desktop, Docker Compose **v2.20.3+** (for `include`)
 If the standalone Chapter 5 CQRS lab is running, stop it first **from its own directory** (`make down`). The capstone includes its Compose configuration but starts a separate Compose project with its own volumes; it reuses source code, not the already-running containers or their data. Host ports overlap. The original introductory GraphQL lab has different ports, but stopping it is advisable to save memory.
 
 From `external-api-patterns/graphql-saga-cqrs/`:
+
+**Upgrade from the previous embedded-document version:** run `make reset` here before `make up`. This deletes all persisted data in this capstone project (PostgreSQL, MongoDB, RabbitMQ, Kafka and demo volumes). No migration is provided. The standalone Chapter 5 project has independent volumes and must be reset separately if used.
 
 ```bash
 make up
@@ -75,7 +77,7 @@ Compose `include` resolves the Chapter 5 build paths relative to its own Compose
 
 Open either IDE. The query editor accepts GraphQL operations. Use its Execute/Run button (usually Ctrl+Enter or Cmd+Enter) to submit the current operation; the response panel displays `data` and any `errors`. Open the Docs/Schema explorer to inspect `Query`, `Mutation`, `Order`, `OrderView`, `ServiceState`, `SagaState` and `OrderItemInput`. Use the variables panel for JSON variables, not GraphQL syntax. The exact layout depends on the IDE. If several operations are pasted into the editor, select the one you intend to run, or paste them one at a time.
 
-The updated workflow changes the persisted messages and states. If you have run a previous version of this capstone, use a fresh Compose project or reset only disposable data as explained in the Chapter 5 CQRS README. Rebuilding the images alone does not migrate the old persisted events.
+The new MongoDB collection layout requires the reset described above. Rebuilding images alone does not migrate existing documents.
 
 Both gateways expose `ID!` for order identifiers; use the UUID returned by `createOrder`. Unlike the introductory lab, data is not pre-seeded. All examples below can be executed in both IDEs, and an order created in one can be queried from the other.
 
@@ -168,7 +170,7 @@ After catch-up, expect `APPROVED`, `AUTHORIZED`, `APPROVED`, `CREATED`, `total: 
 
 The `orderView` resolver calls `GET /find-order/{id}/cqrs` in History only; the History Service reads MongoDB, not the other source APIs. Contrast this with `order` with nested fields. The same business information can be obtained via different backend read strategies.
 
-Open [Mongo Express](http://localhost:8187), select database `order_history`, collection `order_history` and open the document with the UUID as `_id`. Compare the current business fields and `source_versions` with GraphQL. Use Adminer to inspect the authoritative streams, not to join databases. In Kafka UI, inspect the integration records keyed by that UUID and the `order-history-view` offsets. The Orchestrator's own events are not part of this read model.
+Open [Mongo Express](http://localhost:8187), select database `order_history`, collection `order_history` and open the document with the UUID as `_id`. Compare the current business fields with GraphQL. In `projection_metadata` find the same `_id` to inspect `source_versions`, `processed_message_ids`, and pending observations. In `aggregate_snapshots` inspect the local periodic snapshots under `sources`. `projection_checkpoints` holds the offline checkpoint generation and Kafka offsets. Use Adminer to inspect the authoritative streams, not to join databases. In Kafka UI, inspect the integration records keyed by that UUID and the `order-history-view` offsets. The Orchestrator's own events are not part of this read model.
 
 You can compare the two REST strategies as well with History Swagger or `make demo-comparison` (creates another order).
 
@@ -192,7 +194,7 @@ mutation Complete($id: ID!) {
 
 Expected: `COMPLETED`, version 3. If you attempt completion before start, the mutation returns a GraphQL error (downstream HTTP 409); no event is appended. Retrying an already completed transition does not append another event.
 
-Re-run the detailed and projection queries. The order remains `APPROVED`, the Saga remains `COMPLETED`, and delivery eventually becomes `COMPLETED` in both read strategies. Use Delivery Swagger `GET /events/{order_id}` or Adminer server `delivery-db` to inspect `DeliveryCreated`, `DeliveryStarted`, `DeliveryCompleted`. Observe the three integration records in Kafka and `source_versions.delivery: 3` in MongoDB.
+Re-run the detailed and projection queries. The order remains `APPROVED`, the Saga remains `COMPLETED`, and delivery eventually becomes `COMPLETED` in both read strategies. Use Delivery Swagger `GET /events/{order_id}` or Adminer server `delivery-db` to inspect `DeliveryCreated`, `DeliveryStarted`, `DeliveryCompleted`. Observe the three integration records in Kafka and `source_versions.delivery: 3` in MongoDB collection `projection_metadata`.
 
 The mutation changes the authoritative Delivery Aggregate; MongoDB changes later via the event pipeline, never by direct GraphQL writes.
 
@@ -313,7 +315,7 @@ query ViewAfterCommand($id: ID!, $token: ID!) {
 {"id":"<ORDER_ID>", "token":"<EVENT_ID>"}
 ```
 
-The nullable `orderView` field returns `null` with a GraphQL error whose `extensions.code` is `PROJECTION_NOT_READY`, `httpStatus` is `409` (the upstream REST status), and `retryable` is true. GraphQL execution normally returns an HTTP 200 envelope with an `errors` array. Run `docker compose start stream-bridge`, then execute the identical query until it succeeds. This checks only the requested event, not Saga completion. Use `orderView` without `eventId` for ordinary eventually consistent reads. `startDelivery` and `completeDelivery` also expose `eventId`; repeat the same experiment with a delivery transition if desired. See the backend README for the local snapshot and checkpoint rebuild demonstrations.
+The nullable `orderView` field returns `null` with a GraphQL error whose `extensions.code` is `PROJECTION_NOT_READY`, `httpStatus` is `409` (the upstream REST status), and `retryable` is true. GraphQL execution normally returns an HTTP 200 envelope with an `errors` array. Run `docker compose start stream-bridge`, then execute the identical query until it succeeds. This checks only the requested event, not Saga completion. Use `orderView` without `eventId` for ordinary eventually consistent reads. `startDelivery` and `completeDelivery` also expose `eventId`; repeat the same experiment with a delivery transition if desired. See the backend README for the local snapshot and checkpoint rebuild demonstrations. The capstone exposes the same backend; neither gateway reads the MongoDB collections directly.
 
 ## Application package layout
 

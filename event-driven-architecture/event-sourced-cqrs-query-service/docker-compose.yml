@@ -102,10 +102,12 @@ services:
 
   history-db:
     image: mongo:7.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     volumes: [history_views:/data/db]
     ports: ["127.0.0.1:27019:27017"]
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok"]
+      # Bootstrap the single-node replica set, then wait for a writable primary.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "if (!db.hello().setName) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'history-db:27017'}]}) } catch (e) { print(e) } }; quit(db.hello().isWritablePrimary && db.hello().setName === 'rs0' ? 0 : 1)"]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -183,7 +185,7 @@ services:
     environment:
       <<: *api-env
       SERVICE_ROLE: history
-      MONGODB_URI: mongodb://history-db:27017/
+      MONGODB_URI: "mongodb://history-db:27017/?replicaSet=rs0&directConnection=true"
       MONGODB_DATABASE: order_history
       KAFKA_BOOTSTRAP: kafka:19092
       KAFKA_TOPIC: orders.integration
@@ -224,7 +226,7 @@ services:
       history-db:
         condition: service_healthy
     environment:
-      ME_CONFIG_MONGODB_URL: mongodb://history-db:27017/
+      ME_CONFIG_MONGODB_URL: "mongodb://history-db:27017/?replicaSet=rs0&directConnection=true"
       ME_CONFIG_BASICAUTH: "false"
     ports: ["127.0.0.1:8187:8081"]
 
