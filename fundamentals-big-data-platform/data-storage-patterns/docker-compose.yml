@@ -1,0 +1,30 @@
+name: ch7-storage-patterns
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U lab -d analytics]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  adminer:
+    image: adminer:4.8.1
+    ports: ["127.0.0.1:8088:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  tools:
+    build: .
+    profiles: [tools]
+    volumes: [raw_data:/data]
+    depends_on:
+      postgres: {condition: service_healthy}
+volumes:
+  pg_data:
+  raw_data:

@@ -1,0 +1,60 @@
+name: ch7-distributed-mapreduce
+services:
+  mongo:
+    image: mongo:7.0.16
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "db.adminCommand('ping').ok"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  mongo-express:
+    image: mongo-express:1.0.2
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
+      ME_CONFIG_BASICAUTH_ENABLED: "false"
+    ports: ["127.0.0.1:8087:8081"]
+    depends_on:
+      mongo: {condition: service_healthy}
+  rabbitmq:
+    image: rabbitmq:3.13.7-management
+    environment:
+      RABBITMQ_DEFAULT_USER: lab
+      RABBITMQ_DEFAULT_PASS: lab
+    ports: ["127.0.0.1:15677:15672"]
+    volumes: [rabbit_data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+  coordinator:
+    build: .
+    command: [uvicorn, app.coordinator:app, --host, 0.0.0.0, --port, "8000"]
+    ports: ["127.0.0.1:8008:8000"]
+    depends_on: &deps
+      mongo: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  mapper:
+    build: .
+    command: [python, -m, app.worker, map]
+    depends_on: *deps
+    restart: on-failure
+  reducer:
+    build: .
+    command: [python, -m, app.worker, reduce]
+    depends_on: *deps
+    restart: on-failure
+  tools:
+    build: .
+    profiles: [tools]
+    depends_on:
+      coordinator: {condition: service_healthy}
+volumes:
+  mongo_data:
+  rabbit_data:
