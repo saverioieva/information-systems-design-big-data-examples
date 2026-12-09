@@ -1,0 +1,288 @@
+name: bigdata-course
+services:
+  namenode:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_YARN_HOME: /opt/hadoop
+      HADOOP_HDFS_HOME: /opt/hadoop
+      HADOOP_COMMON_HOME: /opt/hadoop
+      HDFS_NAMENODE_OPTS: -Xmx512m
+    entrypoint: &id001
+    - /bin/bash
+    - -ec
+    hostname: namenode
+    command:
+    - 'mkdir -p /data/name
+
+      if [ ! -f /data/name/current/VERSION ]; then /opt/hadoop/bin/hdfs namenode -format
+      -nonInteractive; fi
+
+      exec /opt/hadoop/bin/hdfs namenode
+
+      '
+    ports:
+    - 127.0.0.1:9870:9870
+    volumes:
+    - ./conf:/conf:ro
+    - name_data:/data
+    - ./datasets:/datasets:ro
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - /opt/hadoop/bin/hdfs dfsadmin -safemode get >/dev/null 2>&1
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    profiles:
+    - hadoop
+  datanode1:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_YARN_HOME: /opt/hadoop
+      HADOOP_HDFS_HOME: /opt/hadoop
+      HADOOP_COMMON_HOME: /opt/hadoop
+      YARN_HEAPSIZE: '384'
+      HDFS_DATANODE_OPTS: -Xmx384m
+      HDFS_NAMENODE_OPTS: -Xmx512m
+      ENABLE_YARN: ${ENABLE_YARN:-true}
+      YARN_NODEMANAGER_OPTS: -Xmx384m
+    entrypoint: *id001
+    hostname: datanode1
+    command:
+    - /bin/bash /lab/worker.sh
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+    - ./conf:/conf:ro
+    - dn1_data:/data
+    - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
+    profiles:
+    - hadoop
+  datanode2:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_YARN_HOME: /opt/hadoop
+      HADOOP_HDFS_HOME: /opt/hadoop
+      HADOOP_COMMON_HOME: /opt/hadoop
+      YARN_HEAPSIZE: '384'
+      HDFS_DATANODE_OPTS: -Xmx384m
+      HDFS_NAMENODE_OPTS: -Xmx512m
+      ENABLE_YARN: ${ENABLE_YARN:-true}
+      YARN_NODEMANAGER_OPTS: -Xmx384m
+    entrypoint: *id001
+    hostname: datanode2
+    command:
+    - /bin/bash /lab/worker.sh
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+    - ./conf:/conf:ro
+    - dn2_data:/data
+    - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
+    profiles:
+    - hadoop
+  datanode3:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_YARN_HOME: /opt/hadoop
+      HADOOP_HDFS_HOME: /opt/hadoop
+      HADOOP_COMMON_HOME: /opt/hadoop
+      YARN_HEAPSIZE: '384'
+      HDFS_DATANODE_OPTS: -Xmx384m
+      HDFS_NAMENODE_OPTS: -Xmx512m
+      ENABLE_YARN: ${ENABLE_YARN:-true}
+      YARN_NODEMANAGER_OPTS: -Xmx384m
+    entrypoint: *id001
+    hostname: datanode3
+    command:
+    - /bin/bash /lab/worker.sh
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+    - ./conf:/conf:ro
+    - dn3_data:/data
+    - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
+    profiles:
+    - hadoop
+  resourcemanager:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    hostname: resourcemanager
+    profiles:
+    - hadoop
+    entrypoint:
+    - /bin/bash
+    - -ec
+    command:
+    - exec /opt/hadoop/bin/yarn resourcemanager
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      YARN_RESOURCEMANAGER_OPTS: -Xmx512m
+    volumes:
+    - ./conf:/conf:ro
+    depends_on:
+      namenode:
+        condition: service_healthy
+    ports:
+    - 127.0.0.1:8088:8088
+  historyserver:
+    image: apache/hadoop:3.4.3
+    platform: linux/amd64
+    user: root
+    hostname: historyserver
+    profiles:
+    - hadoop
+    entrypoint:
+    - /bin/bash
+    - -ec
+    command:
+    - exec /opt/hadoop/bin/mapred historyserver
+    environment:
+      HADOOP_CONF_DIR: /conf
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_MAPRED_HOME: /opt/hadoop
+      MAPRED_HISTORYSERVER_OPTS: -Xmx384m
+    volumes:
+    - ./conf:/conf:ro
+    depends_on:
+      namenode:
+        condition: service_healthy
+    ports:
+    - 127.0.0.1:19888:19888
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - bash -c "</dev/tcp/localhost/19888"
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.47
+    profiles:
+    - s3
+    command:
+    - mini
+    - -dir=/data
+    - -ip.bind=0.0.0.0
+    environment:
+      AWS_ACCESS_KEY_ID: lab
+      AWS_SECRET_ACCESS_KEY: lab-secret
+      S3_BUCKET: raw
+    ports:
+    - 127.0.0.1:8333:8333
+    volumes:
+    - object_data:/data
+  spark-master:
+    image: bigdata-course-runtime:3.5.8
+    build: &id002
+      context: ./runtime
+    environment: &id003
+      SPARK_NO_DAEMONIZE: '1'
+      PYSPARK_PYTHON: /usr/local/bin/python
+      PYTHONPATH: /workspace
+      HADOOP_CONF_DIR: /conf
+      AWS_ACCESS_KEY_ID: lab
+      AWS_SECRET_ACCESS_KEY: lab-secret
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    volumes: &id004
+    - ./conf:/conf:ro
+    profiles:
+    - spark
+    hostname: spark-master
+    command:
+    - /bin/sh
+    - -c
+    - exec "$$SPARK_HOME/bin/spark-class" org.apache.spark.deploy.master.Master --host
+      spark-master --port 7077 --webui-port 8080
+    ports:
+    - 127.0.0.1:8080:8080
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import socket; socket.create_connection(('localhost',7077),2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  spark-worker:
+    image: bigdata-course-runtime:3.5.8
+    build: *id002
+    environment: *id003
+    volumes: *id004
+    profiles:
+    - spark
+    command:
+    - /bin/sh
+    - -c
+    - exec "$$SPARK_HOME/bin/spark-class" org.apache.spark.deploy.worker.Worker --cores
+      2 --memory 2g spark://spark-master:7077
+    depends_on:
+      spark-master:
+        condition: service_healthy
+  jupyter:
+    image: bigdata-course-runtime:3.5.8
+    build: *id002
+    environment: *id003
+    volumes:
+    - ./:/workspace
+    - ./conf:/conf:ro
+    profiles:
+    - notebook
+    hostname: jupyter
+    command:
+    - jupyter
+    - lab
+    - --ip=0.0.0.0
+    - --port=8888
+    - --no-browser
+    - --allow-root
+    - --ServerApp.root_dir=/workspace
+    - --IdentityProvider.token=bigdata-lab
+    ports:
+    - 127.0.0.1:8888:8888
+    - 127.0.0.1:4040:4040
+    - 127.0.0.1:4041:4041
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/api/status?token=bigdata-lab',timeout=3).close()
+      interval: 5s
+      timeout: 5s
+      retries: 30
+volumes:
+  name_data: null
+  dn1_data: null
+  dn2_data: null
+  dn3_data: null
+  object_data: null

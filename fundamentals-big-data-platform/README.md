@@ -1,21 +1,31 @@
-# Chapter 7 — Fundamentals of a Modern Big Data Platform
+# Big Data Platforms: Fundamentals and Architecture
 
-Four short, independent Docker demonstrations for the introductory chapter. The purpose is to explain the concepts quickly, not to implement a complete Big Data platform. All examples use technologies already encountered in earlier chapters. No LocalStack, cloud accounts, Hadoop, Hive or Spark are needed in this chapter's labs.
+Hands-on examples for Chapter 7 of **Information Systems Design and Big Data**. The seven laboratories connect data processing models and analytical storage patterns to distributed infrastructure. Begin with small Python-based examples, then explore Hadoop, S3-compatible storage, and independent compute clusters using reproducible datasets.
 
-## Classroom learning path
+## Projects
 
-| Demo | Concept | Suggested teaching time | Optional UI |
-|---|---|---:|---|
-| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Map, Shuffle, Reduce | 10 min | 8007, 8086 |
-| [Distributed MapReduce](distributed-mapreduce/README.md) | Splitting, parallel workers, aggregation | 10–15 min | 8008, 8087, 15677 |
-| [Data Storage Patterns](data-storage-patterns/README.md) | Data Lake, Warehouse, Mart | 10 min | 8088 |
-| [Stream Processing Fundamentals](stream-processing-fundamentals/README.md) | Batch vs stream, windowing | 10–15 min | 8009, 8089 |
+| Project | What you will learn | Main technologies |
+| --- | --- | --- |
+| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Implement Word Count through Map, Shuffle and Reduce; inspect intermediate key-value pairs and the effect of a combiner. | Python, FastAPI, MongoDB |
+| [Distributed MapReduce](distributed-mapreduce/README.md) | Execute map tasks on multiple workers, partition intermediate results, coordinate reducers and observe retries. | FastAPI, RabbitMQ, MongoDB, Python workers |
+| [Data Storage Patterns](data-storage-patterns/README.md) | Follow data from a raw lake to a curated warehouse and two domain-specific marts; inspect data quality and SQL results. | JSONL, Python ETL, PostgreSQL, Adminer |
+| [Stream Processing Fundamentals](stream-processing-fundamentals/README.md) | Compare batch and incremental aggregation; explore event time, tumbling, sliding and count windows. | Kafka, Python, PostgreSQL, FastAPI, Kafbat UI |
+| [Hadoop Cluster and YARN](hadoop-yarn-cluster/README.md) | Inspect HDFS blocks and replicas, execute actual MapReduce jobs through YARN, explore resource allocation and worker failures. | Hadoop, HDFS, YARN, JobHistory Server, JupyterLab |
+| [S3-Compatible Object Storage](object-storage-fundamentals/README.md) | Create buckets, manipulate objects, inspect metadata and prefixes, and generate presigned URLs. | SeaweedFS, S3 API, Boto3, JupyterLab |
+| [Decoupled Storage and Compute](decoupled-storage-compute/README.md) | Execute an analytical job on disposable Spark workers and verify that input and output persist in object storage. | Spark Standalone, S3A, SeaweedFS, JupyterLab |
 
-**Total:** about 40–50 minutes of demonstration and explanation after images are built and services are ready. Initial image pulls, builds and service startup are additional. These are suggested teaching times, not measured runtimes.
+## Requirements
 
-## Quick start
+- Docker Engine or Docker Desktop with Docker Compose v2.
+- GNU Make and a terminal (Windows users can use WSL with Docker integration).
+- Internet access for the first image pulls and builds.
+- For the infrastructure labs, allow at least 15 GB of disk space and preferably 8–12 GB of Docker RAM. Run one stack at a time. Hadoop containers use `linux/amd64`; ARM hosts may need emulation.
 
-Each directory contains `make demo`, which starts the required containers and performs the introductory scenario. For example:
+Python, Java, database clients and JupyterLab run inside containers. Services bind to localhost and use demonstration credentials; they are intended for local exercises, not production deployments.
+
+## Getting started
+
+Choose a project and follow its README. Each guide explains the architecture, data flow, commands, interfaces, expected results and further experiments. For example, from this chapter directory:
 
 ```bash
 cd mapreduce-fundamentals
@@ -23,40 +33,16 @@ make demo
 make down
 ```
 
-Alternatively, from this chapter's root:
+All seven projects provide `make demo` for an introductory scenario. The first run may require substantial image downloads. The infrastructure labs also offer Jupyter notebooks for interactive exploration. Run `make down` in the project directory when finished. To stop every stack from the chapter directory, use `make stop-all`.
 
-```bash
-make demo-mapreduce
-make stop-mapreduce
-make demo-distributed
-make stop-distributed
-make demo-storage
-make stop-storage
-make demo-stream
-make stop-stream
-```
+## Infrastructure and shared datasets
 
-Start one lab at a time to minimize resource use and avoid port conflicts. Run `make up` in the relevant directory ahead of class to prepare images and services; then run `make demo`. All code runs inside Docker. `make test` in each lab executes its unit tests. The individual READMEs contain **Quick Demo** and **Advanced Experiments (optional)** sections.
+The first four projects have independent Compose stacks. The three infrastructure projects share the chapter-level `docker-compose.yml`, `conf/`, `runtime/`, `scripts/`, `notebooks/` and `datasets/` directories. They use Compose profiles (`hadoop`, `s3`, `spark`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
 
-## What to emphasize in the slides
+The shared generator creates synthetic FTGO orders in four CSV files, restaurant metadata, a Word Count document, logs and a JSON manifest with exact order counts and delivered revenue. Currency values are integer cents. The default generation uses 20,000 orders and seed 42. The manifest is the reference for validating the analytical report.
 
-- MapReduce is a programming model; the first demo runs in one process.
-- Distributed workers can execute independent tasks concurrently; a framework must coordinate their results.
-- A lake, warehouse and mart represent different data organization and access patterns; local JSONL and PostgreSQL illustrate the concepts rather than simulate production scale.
-- Streaming computes incrementally as events arrive; windowing makes unbounded data manageable.
+The shared infrastructure uses Compose project `bigdata-course`. Other course examples using that same project and volumes must not run simultaneously. Stop the shared stack with chapter-level `make down` before switching to them. Named volumes retain data across shutdowns; `make reset` at chapter level deletes the shared HDFS and S3 volumes. It does not reset the four independent projects.
 
-## Optional experiments
+## Testing
 
-Combining intermediate results, worker failure and retries, skew, idempotency, ETL reconstruction, late events, replay and persistent state remain available in the original implementations. They are **not prerequisites for the introductory classroom demonstrations**. Their code and detailed instructions are retained so students can explore independently.
-
-## HDFS: continue in Chapter 8
-
-The standalone HDFS lab has been removed from this chapter. The real cluster is introduced in [Chapter 8 — Hadoop Cluster and YARN](../big-data-architecture/hadoop-yarn-cluster/README.md). That project already provides block-location inspection (`make blocks` after `make up` and `make seed`), worker failure and recovery, as well as MapReduce on YARN. Use that single infrastructure instead of duplicating a cluster here. The HDFS-only startup target is also available in the Chapter 8 root (`make hdfs-up`).
-
-## Requirements and cleanup
-
-Docker Engine / Docker Desktop with Compose v2, Make, and Internet access for the first image pulls/builds. No host Python or Java installation. All examples use synthetic data, loopback-bound ports and demo credentials; not for production. `make down` preserves volumes; `make reset` **deletes local lab data**. The Data Storage Patterns demo deliberately replaces its previous raw/curated snapshot. Other demos preserve unrelated data (MapReduce replaces the three named samples; distributed and streaming create fresh runs).
-
-If updating an earlier release, replace the previous chapter directory (or remove the obsolete `hdfs-fundamentals` subdirectory) before extracting this archive. Old Docker containers/volumes are not deleted by unzipping. If needed, stop the old HDFS lab with its old `make down` before removing its directory.
-
-See `VALIDATION.md` for checks actually performed and Docker verification instructions.
+From the chapter directory, `make test` executes the pure Python unit tests for the four introductory projects and the shared data-generation/capacity-planning utilities. Each project's README also provides integration checks against its running services. Use `make smoke-all` for the shared infrastructure's end-to-end sequence, starting with Hadoop and then S3 and Spark. Stop other stacks before running it.

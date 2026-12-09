@@ -20,6 +20,7 @@ set of architectural concepts and includes instructions for local experimentatio
 | [`microservices-coordination-and-orchestration/`](microservices-coordination-and-orchestration/) | Chapter 4: Hexagonal microservices with asynchronous request processing, Transactional Outbox (Python Polling Publisher and Python WAL Tailing → RabbitMQ), Saga choreography/orchestration and isolation, and DDD aggregates |
 | [`event-driven-architecture/`](event-driven-architecture/) | Chapter 5: Apache Kafka fundamentals; PostgreSQL CDC with Debezium and Kafka–RabbitMQ integration; aggregate-only vs. Event Sourcing persistence, snapshots, optimistic locking and idempotent message processing; aligned framework-based (`eventsourcing`) Saga choreography and orchestration (payment pivot, compensation, retriable Delivery creation, pseudo-event replies); CQRS with Kafka and MongoDB (clean business view, separate snapshots and processing metadata, local replica-set transactions), optional exact-event and Saga consistency tokens issued at creation, query-side snapshot rebuilds; autonomous event-sourced Delivery lifecycle |
 | [`external-api-patterns/`](external-api-patterns/) | Chapter 6: API Gateway, request routing, API Composition, Backends for Frontends (BFF), and partial failure handling; GraphQL gateways with queries, nested resolvers, aliases and mutations; code-first (Strawberry) vs. schema-first (Ariadne) implementations; integrated GraphQL capstone reusing the Chapter 5 Saga, Delivery and CQRS backend |
+| [`fundamentals-big-data-platform/`](fundamentals-big-data-platform/) | Chapter 7: Big Data platform fundamentals and architecture; local and distributed MapReduce with Python, RabbitMQ and MongoDB; ETL, Data Lakes, Data Warehouses and Data Marts with PostgreSQL; batch and stream processing with Kafka, stateful aggregations and windowing; Apache Hadoop, HDFS, YARN, replication, data locality and distributed job execution; S3-compatible object storage with SeaweedFS and boto3; decoupled storage and compute with Apache Spark and JupyterLab |
 
 Additional examples may be added as the course progresses.
 
@@ -41,6 +42,7 @@ Then open the course block you want to study:
 - [`microservices-coordination-and-orchestration/README.md`](microservices-coordination-and-orchestration/README.md)
 - [`event-driven-architecture/README.md`](event-driven-architecture/README.md)
 - [`external-api-patterns/README.md`](external-api-patterns/README.md)
+- [`fundamentals-big-data-platform/README.md`](fundamentals-big-data-platform/README.md)
 
 The block-level README files contain the recommended sequence, requirements,
 and commands for running their examples.
@@ -69,7 +71,13 @@ configurations.
 
 ## Source layout
 
-Application code lives under `app/`. Distributed examples group service-owned code in subpackages and keep shared technical infrastructure separate. Demo scripts and tests live outside the application package.
+Application code typically lives under `app/`. Distributed examples group
+service-owned code in subpackages and keep shared technical infrastructure
+separate. Demo scripts and tests live outside the application package.
+
+Infrastructure-oriented examples may include shared configurations, runtime
+environments, datasets, and Jupyter notebooks. Makefiles provide convenient
+commands for deployment, experimentation, testing, and cleanup.
 
 ## License
 

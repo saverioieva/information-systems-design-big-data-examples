@@ -4,7 +4,7 @@ BASE='http://coordinator:8000'
 def api(path,data=None,method='GET'):
     req=urllib.request.Request(BASE+path,data=None if data is None else json.dumps(data).encode(),method=method,headers={'Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=60) as r:return json.load(r)
-def dataset(n,skew=False):return [('big '*30+'data' if skew else 'big data cloud '+('big '*(i%3))) for i in range(n)]
+def dataset(n,skew=False):return [('big '*30+'data' if skew else 'big data cloud orders '+('big '*(i%3))) for i in range(n)]
 def submit(n,delay,skew=False):
     docs=dataset(n,skew);jid=api('/jobs',{'documents':docs,'reducers':2,'delay':delay},'POST')['job_id'];api(f'/jobs/{jid}/advance',method='POST');print('job',jid,flush=True);return jid
 

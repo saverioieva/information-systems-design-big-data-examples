@@ -14,4 +14,7 @@ class ModelTest(unittest.TestCase):
         from app.demo import dataset
         from app.wordcount import run
         docs=[{'name':str(i),'content':text} for i,text in enumerate(dataset(12))]
-        self.assertEqual(run(docs)['result'],{'big':24,'data':12,'cloud':12})
+        self.assertEqual(run(docs)['result'],{'big':24,'data':12,'cloud':12,'orders':12})
+        outputs=[map_output(doc['content'],2) for doc in docs]
+        loads=[sum(count for output in outputs for _,count in output[i]) for i in range(2)]
+        self.assertEqual(loads,[12,48])
