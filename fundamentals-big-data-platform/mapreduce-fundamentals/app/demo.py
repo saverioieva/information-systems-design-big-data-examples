@@ -1,6 +1,7 @@
 import json
 import sys
 import urllib.request
+from urllib.error import HTTPError
 
 from app.wordcount import run
 from app.console import compact_json
@@ -46,6 +47,36 @@ def demo():
     print('PASS: Map, Shuffle and Reduce agree with the reference calculation.')
 
 
+def smoke():
+    # Check the real persisted records as well as the REST responses.
+    from pymongo import MongoClient
+    with MongoClient('mongodb://mongo:27017/', serverSelectionTimeoutMS=3000) as client:
+        db = client.lab
+        docs = call('/documents')
+        for combiner in (True, False):
+            suffix = '?combiner=true' if combiner else ''
+            expected = run(docs, combiner)
+            mapped = call('/map' + suffix, 'POST')
+            assert mapped['raw_pairs'] == 8, mapped
+            assert mapped['shuffled_pairs'] == (6 if combiner else 8), mapped
+            assert db.mapped.count_documents({}) == 3
+            assert db.shuffled.count_documents({}) == db.results.count_documents({}) == 0
+            assert call('/pipeline') == {'stage': 'map', 'combiner': combiner}
+            rows = list(db.mapped.find().sort('document', 1))
+            assert [r['pairs'] for r in rows] == mapped['mapped']
+            assert [p for r in rows for p in r['intermediate']] == mapped['intermediate']
+            groups = call('/shuffle' + suffix, 'POST')
+            assert groups == expected['groups'], groups
+            assert {r['word']: r['values'] for r in db.shuffled.find()} == groups
+            assert call('/pipeline') == {'stage': 'shuffle', 'combiner': combiner}
+            assert call('/reduce' + suffix, 'POST') == {'data': 4, 'big': 2, 'cloud': 2}
+            assert {r['word']: r['count'] for r in db.results.find()} == expected['result']
+            assert call('/pipeline') == {'stage': 'reduce', 'combiner': combiner}
+        comparison = call('/comparison')
+        assert comparison['equal_results'] and comparison['raw_pairs'] == 8 and comparison['with_combiner'] == 6
+    print('PASS: expected Word Count, persisted stages and combiner result')
+
+
 def main():
     a = sys.argv[1]
     if a == 'seed':
@@ -55,13 +86,15 @@ def main():
     elif a == 'compare-combiner':
         print(compact_json(call('/comparison')))
     elif a == 'smoke':
-        a = call('/comparison')
-        assert a['result'] == {'data': 4, 'big': 2, 'cloud': 2}, a
-        assert a['equal_results'] and a['raw_pairs'] == 8 and a['with_combiner'] == 6, a
-        print('PASS: expected Word Count and combiner result')
+        smoke()
     else:
-        print(compact_json(call('/' + a, 'POST')))
+        suffix = '?combiner=true' if '--combiner' in sys.argv[2:] else ''
+        print(compact_json(call('/' + a + suffix, 'POST')))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except HTTPError as exc:
+        print(f'HTTP {exc.code}: {exc.read().decode()}', file=sys.stderr)
+        sys.exit(1)

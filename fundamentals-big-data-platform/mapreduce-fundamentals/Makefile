@@ -2,8 +2,11 @@ COMPOSE = docker compose
 up:
 	$(COMPOSE) up -d --build --wait api mongo-express
 	$(COMPOSE) build tools
-seed map shuffle reduce wordcount compare-combiner:
+USE_COMBINER ?= false
+seed compare-combiner:
 	$(COMPOSE) run --rm tools python -m app.demo $@
+map shuffle reduce wordcount:
+	$(COMPOSE) run --rm tools python -m app.demo $@ $(if $(filter true,$(USE_COMBINER)),--combiner,)
 
 .PHONY: status logs down reset test
 status:

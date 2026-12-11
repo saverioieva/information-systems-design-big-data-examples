@@ -1,11 +1,11 @@
 # MapReduce Fundamentals — Word Count in a Microservice
 
-This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It implements Word Count with the MapReduce programming model. Documents are submitted through a REST API and persisted in MongoDB; the REST computation takes place sequentially in a single Python process. A separate local experiment compares sequential execution with multicore multiprocessing using the same MapReduce functions.
+This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It implements Word Count with the MapReduce programming model. Documents are submitted through a REST API and persisted in MongoDB. Each REST stage reads the stored output of the preceding stage and persists its own output; the computation takes place sequentially in a single Python process. A separate local experiment compares sequential execution with multicore multiprocessing using the same MapReduce functions.
 
 ## Learning goals
 
 - Understand the input/output contract of Map and Reduce functions.
-- Follow intermediate key-value pairs through Map, Shuffle and Reduce.
+- Follow intermediate key-value pairs through Map, Shuffle and Reduce and inspect each persisted stage in Mongo Express.
 - Observe how independent documents can be processed using the same function.
 - Compare intermediate data with and without a local combiner.
 - Measure local multicore speedup, process overhead and the effect of dataset size.
@@ -15,32 +15,51 @@ This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals 
 ```mermaid
 flowchart LR
     C[Client / demo CLI] -->|HTTP| API[FastAPI]
-    API -->|Store and read documents| DB[(MongoDB)]
-    subgraph APP[Python computation inside FastAPI]
-        M[Map per document] --> S[Shuffle by key]
-        S --> R[Reduce per key]
+    API -->|Orchestrate| M[Map per document]
+    API -->|Orchestrate| S[Shuffle by key]
+    API -->|Orchestrate| R[Reduce per key]
+    D[(documents)] --> M --> MP[(mapped)]
+    MP --> S --> SH[(shuffled)]
+    SH --> R --> O[(results)]
+    subgraph DB[MongoDB - lab database]
+        D
+        MP
+        SH
+        O
+        P[(pipeline status)]
     end
-    API --> M
-    R --> API
-    GUI[Mongo Express] --> DB
+    API --> P
+    GUI[Mongo Express] -. Inspect .-> DB
     API -->|JSON response| C
 ```
 
 | Component | Role | Access |
 | --- | --- | --- |
 | `api` | REST endpoints, orchestration of the computation | [Swagger UI](http://localhost:8007/docs) |
-| `mongo` | Persistent document collection `lab.documents` | Internal `mongo:27017` |
+| `mongo` | Persistent input, intermediate and final collections in `lab` | Internal `mongo:27017` |
 | `mongo-express` | Browser-based database inspection | [Mongo Express](http://localhost:8086) |
 | `tools` | On-demand Python CLI sending HTTP requests | `make` commands |
 
-FastAPI retrieves the documents from MongoDB, applies `map_fn` to each document, groups the emitted pairs by word and calls `reduce_fn` for each group. The optional combiner operates on each document's mapped pairs before grouping. The computation itself does not run inside MongoDB. Intermediate pairs, groups and final results are computed in memory and returned to the caller; only the input documents are persisted.
+FastAPI retrieves the documents from MongoDB and applies `map_fn` to each document. The optional combiner operates on each document's mapped pairs before Shuffle. Shuffle reads the saved intermediate pairs; Reduce reads the saved groups. The computation takes place in Python, not inside MongoDB. All stage outputs are persisted and also returned to the caller.
+
+| MongoDB collection | Contents |
+| --- | --- |
+| `documents` | One record per input document |
+| `mapped` | One record per document: raw emitted pairs and intermediate pairs (after the optional combiner) |
+| `shuffled` | One record per word: grouped values |
+| `results` | One record per word: final count |
+| `pipeline` | Last completed stage and combiner setting |
+
+This lab maintains one current pipeline, not a history of jobs. A new input document or a new Map execution invalidates and clears the old derived results. Re-running Shuffle clears Shuffle and Reduce output; re-running Reduce replaces its results. Requests for a missing predecessor or a different combiner setting return HTTP 409. `POST /wordcount` runs all three stages in sequence. The status survives API restarts; stage writes are marked complete only after the output is stored. Use the REST API to modify documents (direct edits in Mongo Express bypass invalidation). The single API process serializes pipeline operations; this is a small teaching example, not a transactional or multi-job production pipeline. Large datasets can exceed MongoDB document-size or memory limits, so use the compute-only benchmark for scalability experiments.
 
 ### Source code
 
 | File | Responsibility |
 | --- | --- |
 | [`app/wordcount.py`](app/wordcount.py) | Map, combine, shuffle, reduce and pipeline composition |
-| [`app/main.py`](app/main.py) | FastAPI endpoints and MongoDB document storage |
+| [`app/main.py`](app/main.py) | FastAPI endpoints and stage conflict handling |
+| [`app/pipeline.py`](app/pipeline.py) | Persistent Map, Shuffle and Reduce stages; input invalidation and status |
+| [`tests/test_pipeline.py`](tests/test_pipeline.py) | Stage dependencies, persistence contract, invalidation and combiner tests using an in-memory collection double |
 | [`app/demo.py`](app/demo.py) | HTTP client, sample documents and result verification |
 | [`app/local.py`](app/local.py) | Sequential and multicore execution, synthetic dataset generator and benchmark |
 | [`tests/test_local.py`](tests/test_local.py) | Equivalence of sequential and parallel tasks, including combiner and process IDs |
@@ -76,7 +95,7 @@ make seed
 | `b` | `Data cloud` |
 | `c` | `Cloud data data` |
 
-Open [Mongo Express](http://localhost:8086), select the `lab` database and the `documents` collection, and inspect the three records. Each has an `_id` equal to its `name` and a `content` field. Alternatively, open [Swagger UI](http://localhost:8007/docs), expand `GET /documents`, select **Try it out**, then **Execute**. The response contains the stored names and text.
+Open [Mongo Express](http://localhost:8086), select the `lab` database and the `documents` collection, and inspect the three records. Mongo Express does not require credentials in this localhost-only configuration. Each has an `_id` equal to its `name` and a `content` field. Alternatively, open [Swagger UI](http://localhost:8007/docs), expand `GET /documents`, select **Try it out**, then **Execute**. The response contains the stored names and text.
 
 ## 2. Execute Map and inspect the emitted pairs
 
@@ -117,13 +136,26 @@ Expected terminal output (one `mapped` row per document):
 
 The `intermediate` array is the flattened sequence of pairs; its line breaks are only for readability. Both counters equal `8` without a combiner. The CLI formats JSON compactly while Swagger exposes the same response data. Repeated words remain separate at this stage. JSON represents Python tuples as arrays.
 
+Refresh Mongo Express and open `lab.mapped`. For example, document `a` contains:
+
+```json
+{
+  "_id": "a",
+  "document": "a",
+  "pairs": [["big", 1], ["data", 1], ["big", 1]],
+  "intermediate": [["big", 1], ["data", 1], ["big", 1]]
+}
+```
+
+The `pipeline` record shows `stage: "map"`; `shuffled` and `results` have no records yet (a collection may not appear in Mongo Express until its first insert).
+
 ## 3. Execute Shuffle and inspect the groups
 
 ```bash
 make shuffle
 ```
 
-`POST /shuffle` groups values emitted for the same key:
+`POST /shuffle` reads the persisted `mapped.intermediate` arrays and groups values emitted for the same key:
 
 ```python
 from collections import defaultdict
@@ -145,16 +177,15 @@ Expected response:
 }
 ```
 
-Observe that occurrences from different documents are now together. In a distributed MapReduce framework this step also involves partitioning, transfer and sorting; here the groups are constructed in memory.
+Observe that occurrences from different documents are now together. In a distributed MapReduce framework this step also involves partitioning, transfer and sorting; here the groups are constructed in memory and then stored in `lab.shuffled`. For example, `{"_id": "data", "word": "data", "values": [1, 1, 1, 1]}`. Refresh Mongo Express to inspect them. The pipeline status is now `shuffle`.
 
 ## 4. Execute Reduce and inspect the final result
 
 ```bash
 make reduce
-make wordcount
 ```
 
-`POST /reduce` and `POST /wordcount` return the final counts. The reduction function receives a key and the associated values:
+`POST /reduce` reads the persisted `shuffled` groups and returns the final counts. The reduction function receives a key and the associated values:
 
 ```python
 def reduce_fn(key, values):
@@ -171,7 +202,9 @@ Expected response:
 }
 ```
 
-The API sorts the final result by descending count, then by word for ties. The eight input occurrences have become three aggregated key-value pairs. Each stage endpoint recomputes from the current input: it is not a persisted intermediate pipeline. Do not modify the input between stage calls when comparing results.
+The API sorts the final result by descending count, then by word for ties. The eight input occurrences have become three aggregated key-value pairs. Inspect `lab.results` in Mongo Express, for example `{"_id": "data", "word": "data", "count": 4}`. The pipeline status is now `reduce` and all three stage outputs are available.
+
+To execute the complete pipeline in a single request instead, run `make wordcount`. This replaces the previous stage outputs and returns the final result. `make down` preserves the collections in the MongoDB volume.
 
 ## 5. Compare execution with a combiner
 
@@ -192,7 +225,15 @@ Expected response on the sample dataset:
 }
 ```
 
-Open Swagger UI and execute `POST /shuffle` with `combiner=true`. The group for `big` becomes `[2]`, and the group for `data` becomes `[1, 1, 2]`. Their sums are unchanged. This works because summation permits partial sums to be combined correctly. In a distributed implementation, fewer intermediate pairs can mean less shuffle traffic; here the counter illustrates the reduction in records, not measured network bytes.
+To persist and inspect the combined pipeline, run:
+
+```bash
+make map USE_COMBINER=true
+make shuffle USE_COMBINER=true
+make reduce USE_COMBINER=true
+```
+
+Alternatively, execute the corresponding three Swagger requests with `combiner=true` in that order. `make compare-combiner` compares both algorithms in memory without modifying the current persisted pipeline. The group for `big` becomes `[2]`, and the group for `data` becomes `[1, 1, 2]`. Their sums are unchanged. This works because summation permits partial sums to be combined correctly. In a distributed implementation, fewer intermediate pairs can mean less shuffle traffic; here the counter illustrates the reduction in records, not measured network bytes.
 
 ## 6. Explore the REST API
 
@@ -200,13 +241,14 @@ Open [Swagger UI](http://localhost:8007/docs). For every endpoint, expand it, se
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /documents` | Insert or replace a named document |
+| `POST /documents` | Insert or replace a named document and invalidate previous stages |
 | `GET /documents` | List stored input |
-| `POST /map?combiner=true` | Return raw mapped pairs and combined intermediate pairs |
-| `POST /shuffle?combiner=true` | Group intermediate values after optional combining |
-| `POST /reduce` | Aggregate all groups |
-| `POST /wordcount?top_n=2` | Return the two highest counts |
-| `GET /comparison` | Compare counts with and without the combiner |
+| `GET /pipeline` | Inspect the last completed stage and combiner setting |
+| `POST /map?combiner=true` | Persist raw and combined pairs; invalidate old downstream output |
+| `POST /shuffle?combiner=true` | Read saved Map output and persist groups (same combiner setting) |
+| `POST /reduce` | Read saved groups and persist final counts |
+| `POST /wordcount?top_n=2` | Run and persist all stages; return the two highest counts |
+| `GET /comparison` | Compare counts with and without the combiner without changing stored stage outputs |
 
 Try submitting a fourth document using `POST /documents`:
 
@@ -214,7 +256,7 @@ Try submitting a fourth document using `POST /documents`:
 {"name": "d", "content": "Cloud, DATA!"}
 ```
 
-Run `make reduce` again. The expected counts become `data: 5`, `cloud: 3`, `big: 2`. Observe the normalization of uppercase words and punctuation. This document will remain in MongoDB after stopping the stack.
+Run `make map`, `make shuffle` and `make reduce` again (or simply `make wordcount`). The previous stage outputs have been invalidated. The expected counts become `data: 5`, `cloud: 3`, `big: 2`. Observe the normalization of uppercase words and punctuation. This document will remain in MongoDB after stopping the stack.
 
 ## 7. Sequential vs. local multicore execution
 
@@ -251,7 +293,7 @@ Both commands display the same compact Map, Shuffle and Reduce results and verif
 
 ### Measure the effect of dataset size
 
-The benchmark generates reproducible synthetic text in memory using a fixed seed and 256 distinct words. Each document is an independent Map task. The benchmark data are not inserted into MongoDB, and only summary metrics are printed. The original three-document dataset remains available for the API walkthrough.
+The benchmark generates reproducible synthetic text in memory using a fixed seed and 256 distinct words. Each document is an independent Map task. The benchmark data are not inserted into MongoDB, and only summary metrics are printed. The stored documents and stage outputs remain unchanged for the API walkthrough.
 
 ```bash
 # Smaller workload: observe process startup and scheduling overhead.
@@ -304,11 +346,13 @@ The local commands automatically build `tools` and use `docker compose run --rm 
 
 ```bash
 make test       # unit tests
-make smoke      # integration assertion; requires running services and only the sample documents
+make smoke      # integration check of REST and stored stages, with/without combiner
 make logs       # recent container logs
 make down       # stop stack, preserve MongoDB data
 ```
 
-If the API or Mongo Express is unavailable, inspect `make status` and `make logs`, and retry `make up`. To recreate the database from scratch, run `make reset` (deletes the project's persistent documents).
+`make smoke` requires the running services and only the sample documents. It checks Map, Shuffle and Reduce through the API and reads their records directly from MongoDB in both combiner modes. It leaves the non-combined pipeline available for inspection.
+
+If the API or Mongo Express is unavailable, inspect `make status` and `make logs`, and retry `make up`. Mongo Express 1.0.2 uses `ME_CONFIG_BASICAUTH: "false"` to disable its login prompt. To recreate the database from scratch, run `make reset` (deletes the project's persistent documents and stage outputs).
 
 The next lab, [Distributed MapReduce](../distributed-mapreduce/README.md), executes the same programming model using separate worker containers and a task broker.

@@ -12,7 +12,7 @@ services:
     image: mongo-express:1.0.2
     environment:
       ME_CONFIG_MONGODB_URL: mongodb://mongo:27017/
-      ME_CONFIG_BASICAUTH_ENABLED: "false"
+      ME_CONFIG_BASICAUTH: "false"
     ports: ["127.0.0.1:8086:8081"]
     depends_on:
       mongo: {condition: service_healthy}
