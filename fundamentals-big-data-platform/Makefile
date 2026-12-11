@@ -34,7 +34,7 @@ test:
 	$(MAKE) -C stream-processing-fundamentals test
 	$(MAKE) infra-test
 
-COMPOSE = docker compose --profile hadoop --profile s3 --profile spark --profile notebook
+COMPOSE = docker compose -f shared/docker-compose.yml --profile hadoop --profile s3 --profile spark --profile notebook
 HADOOP = $(COMPOSE) exec -T namenode
 HDFS = $(HADOOP) /opt/hadoop/bin/hdfs
 PY = $(COMPOSE) exec -T jupyter python
@@ -50,7 +50,7 @@ hadoop-up:
 	ENABLE_YARN=true $(COMPOSE) up -d namenode resourcemanager datanode1 datanode2 datanode3
 	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
-	$(HADOOP) bash -s < scripts/wait_yarn.sh
+	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
 	$(HDFS) dfs -mkdir -p /tmp /user/hive /warehouse /mr-history/tmp /mr-history/done
 	$(HDFS) dfs -chmod 1777 /tmp
 	$(COMPOSE) up -d --wait historyserver
@@ -94,7 +94,7 @@ worker-failure:
 	$(COMPOSE) stop datanode1
 recover:
 	$(COMPOSE) start datanode1
-	$(HADOOP) bash -s < scripts/wait_yarn.sh
+	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
 	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 run-job:
 	$(PY) -m scripts.compute_job

@@ -110,7 +110,8 @@ def benchmark(documents, words, counts, repeats, seed, use_combiner):
     print(f'CPU affinity: {len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()} '
           '(container CPU quotas may be lower)')
     print('Median wall-clock seconds; process startup, IPC and shutdown included in total.')
-    print(f'{"Workers":>7} {"Map":>9} {"Shuffle":>9} {"Reduce":>9} {"Total":>9} {"Speedup":>9} {"Efficiency":>11}', flush=True)
+    print('Map W and Reduce W: median number of distinct processes executing tasks per phase.')
+    print(f'{"Workers":>7} {"Map W":>7} {"Reduce W":>8} {"Map":>9} {"Shuffle":>9} {"Reduce":>9} {"Total":>9} {"Speedup":>9} {"Efficiency":>11}', flush=True)
     reference = None
     baseline = None
     for workers in [1, *counts]:
@@ -124,10 +125,12 @@ def benchmark(documents, words, counts, repeats, seed, use_combiner):
             runs.append(execution)
         m, s, r, total = [median(getattr(run, field) for run in runs) for field in
                           ('map_seconds', 'shuffle_seconds', 'reduce_seconds', 'total_seconds')]
+        map_workers = median(len(run.map_pids) for run in runs)
+        reduce_workers = median(len(run.reduce_pids) for run in runs)
         if baseline is None:
             baseline = total
         speedup = baseline / total
-        print(f'{workers:7d} {m:9.4f} {s:9.4f} {r:9.4f} {total:9.4f} {speedup:8.2f}x {100*speedup/workers:10.1f}%', flush=True)
+        print(f'{workers:7d} {map_workers:7.1f} {reduce_workers:8.1f} {m:9.4f} {s:9.4f} {r:9.4f} {total:9.4f} {speedup:8.2f}x {100*speedup/workers:10.1f}%', flush=True)
     print(f'Raw pairs: {execution.raw_pairs:,}; shuffled pairs: {execution.shuffled_pairs:,}')
     print(f'PASS: identical results for all runs ({len(reference)} distinct words).')
 

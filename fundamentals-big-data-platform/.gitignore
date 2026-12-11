@@ -1,5 +1,5 @@
 __pycache__/
 .ipynb_checkpoints/
-datasets/*
-!datasets/.gitkeep
+/shared/datasets/*
+!/shared/datasets/.gitkeep
 outputs/

@@ -34,10 +34,10 @@ Containers use `http://seaweedfs:8333`; the host uses `http://localhost:8333`. L
 | File | Purpose |
 | --- | --- |
 | [Makefile](Makefile) | Lab commands. |
-| [Shared Compose file](../docker-compose.yml) | S3 and Jupyter services and persistent volume. |
-| [S3 utilities](../scripts/s3_tools.py) | Client configuration, readiness, buckets, seed, listing and integration checks. |
-| [Dataset generator](../scripts/generate.py) | Reproducible order dataset and manifest. |
-| [Object storage notebook](../notebooks/01-object-storage.ipynb) | Interactive S3 operations. |
+| [Shared Compose file](../shared/docker-compose.yml) | S3 and Jupyter services and persistent volume. |
+| [S3 utilities](../shared/scripts/s3_tools.py) | Client configuration, readiness, buckets, seed, listing and integration checks. |
+| [Dataset generator](../shared/scripts/generate.py) | Reproducible order dataset and manifest. |
+| [Object storage notebook](../shared/notebooks/01-object-storage.ipynb) | Interactive S3 operations. |
 
 ## Quick learning path
 
@@ -115,7 +115,7 @@ From this project directory:
 
 ```bash
 cd ..
-docker compose --profile s3 restart seaweedfs
+docker compose -f shared/docker-compose.yml --profile s3 restart seaweedfs
 make inspect-storage
 cd object-storage-fundamentals
 ```

@@ -37,7 +37,7 @@ All seven projects provide `make demo` for an introductory scenario. In MapReduc
 
 ## Infrastructure and shared datasets
 
-The first four projects have independent Compose stacks. The three infrastructure projects share the chapter-level `docker-compose.yml`, `conf/`, `runtime/`, `scripts/`, `notebooks/` and `datasets/` directories. They use Compose profiles (`hadoop`, `s3`, `spark`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
+The first four projects have independent Compose stacks. The three infrastructure projects share the [shared infrastructure](shared/README.md), located under `shared/`. It contains the Compose file, Hadoop configuration, runtime image, utility scripts, notebooks, generated datasets and infrastructure tests. The chapter Makefile and each lab Makefile remain the entry points; run the documented commands from the same directories as before. They use Compose profiles (`hadoop`, `s3`, `spark`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
 
 The shared generator creates synthetic FTGO orders in four CSV files, restaurant metadata, a Word Count document, logs and a JSON manifest with exact order counts and delivered revenue. Currency values are integer cents. The default generation uses 20,000 orders and seed 42. The manifest is the reference for validating the analytical report. The terminal generator output shows the same manifest in compact JSON, including daily counts.
 

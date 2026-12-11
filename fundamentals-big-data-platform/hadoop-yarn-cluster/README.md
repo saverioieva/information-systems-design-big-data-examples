@@ -64,14 +64,14 @@ The lab uses one NameNode, a replication factor of **2**, and a 1 MiB block size
 | File | Purpose |
 | --- | --- |
 | [Makefile](Makefile) | Commands for this lab, delegating to the chapter Makefile. |
-| [Shared Compose file](../docker-compose.yml) | Services, ports, volumes and profiles. |
-| [core-site.xml](../conf/core-site.xml) | Default HDFS endpoint. |
-| [hdfs-site.xml](../conf/hdfs-site.xml) | Storage directories, block size, replication. |
-| [yarn-site.xml](../conf/yarn-site.xml) | ResourceManager, NodeManager resources and shuffle service. |
-| [mapred-site.xml](../conf/mapred-site.xml) | MapReduce framework and memory settings, job history. |
-| [Worker entrypoint](../scripts/hadoop_worker.sh) | Starts both worker daemons and manages their lifecycle. |
-| [Dataset generator](../scripts/generate.py) | Reproducible CSV and Word Count inputs. |
-| [Capacity planning notebook](../notebooks/00-capacity-planning.ipynb) | Storage and node-count calculations. |
+| [Shared Compose file](../shared/docker-compose.yml) | Services, ports, volumes and profiles. |
+| [core-site.xml](../shared/conf/core-site.xml) | Default HDFS endpoint. |
+| [hdfs-site.xml](../shared/conf/hdfs-site.xml) | Storage directories, block size, replication. |
+| [yarn-site.xml](../shared/conf/yarn-site.xml) | ResourceManager, NodeManager resources and shuffle service. |
+| [mapred-site.xml](../shared/conf/mapred-site.xml) | MapReduce framework and memory settings, job history. |
+| [Worker entrypoint](../shared/scripts/hadoop_worker.sh) | Starts both worker daemons and manages their lifecycle. |
+| [Dataset generator](../shared/scripts/generate.py) | Reproducible CSV and Word Count inputs. |
+| [Capacity planning notebook](../shared/notebooks/00-capacity-planning.ipynb) | Storage and node-count calculations. |
 
 ## Quick learning path
 
@@ -107,7 +107,7 @@ Inspect the input document from the Hadoop CLI:
 
 ```bash
 cd ..
-docker compose exec -T namenode /opt/hadoop/bin/hdfs dfs -cat /data/ftgo/documents/documents.txt
+docker compose -f shared/docker-compose.yml --profile hadoop exec -T namenode /opt/hadoop/bin/hdfs dfs -cat /data/ftgo/documents/documents.txt
 cd hadoop-yarn-cluster
 ```
 

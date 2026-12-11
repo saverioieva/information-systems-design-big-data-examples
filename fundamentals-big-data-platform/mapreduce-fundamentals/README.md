@@ -273,15 +273,17 @@ make benchmark WORKER_COUNTS=2,4,8 REPEATS=3
 | `SEED` | 42 | Reproducible dataset generation |
 | `COMBINER` | `--combiner` | Use a local combiner in every measured configuration |
 
-For every configuration, the benchmark verifies that all final counts equal the sequential result and that their sum equals the number of input word occurrences. It reports median wall-clock Map, Shuffle, Reduce and total times, speedup and parallel efficiency:
+For every configuration, the benchmark verifies that all final counts equal the sequential result and that their sum equals the number of input word occurrences. It reports median wall-clock Map, Shuffle, Reduce and total times, speedup, parallel efficiency, and the median numbers of distinct processes that actually executed Map and Reduce tasks (`Map W` and `Reduce W`):
 
 ```text
-Workers       Map   Shuffle    Reduce     Total   Speedup  Efficiency
-      1       ...       ...       ...       ...     1.00x      100.0%
-      2       ...       ...       ...       ...       ...         ...
-      4       ...       ...       ...       ...       ...         ...
+Workers   Map W Reduce W       Map   Shuffle    Reduce     Total   Speedup  Efficiency
+      1     1.0      1.0       ...       ...       ...       ...     1.00x      100.0%
+      2     ...      ...       ...       ...       ...       ...       ...         ...
+      4     ...      ...       ...       ...       ...       ...       ...         ...
 PASS: identical results for all runs (256 distinct words).
 ```
+
+`Workers` is the configured pool size (1 denotes sequential execution in the parent). `Map W` and `Reduce W` count distinct process IDs per run, then take the median across repetitions. They can be smaller than the configured size and do not measure simultaneous CPU usage. An even number of repetitions can yield a fractional median. The sequential run uses one process for both phases.
 
 Speedup is `T_sequential / T_parallel`; efficiency is `speedup / workers`. Dataset generation and Docker build/startup are outside the timed interval. Worker-process startup, serialization, inter-process communication, task scheduling and pool shutdown are included in total time. The Map interval includes pool setup; total time also includes shutdown, so the phase medians need not sum to the total median.
 

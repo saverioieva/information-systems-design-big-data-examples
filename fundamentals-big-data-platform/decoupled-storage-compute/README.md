@@ -38,11 +38,11 @@ Spark runs in client mode: the driver runs inside the Jupyter container, not the
 | File | Purpose |
 | --- | --- |
 | [Makefile](Makefile) | Storage and compute lifecycle commands. |
-| [Shared Compose file](../docker-compose.yml) | S3, Jupyter, Spark master and scalable worker definitions. |
-| [Runtime Dockerfile](../runtime/Dockerfile) | Python, Java, Spark and compatible S3A dependencies. |
-| [Spark session](../scripts/spark_session.py) | Standalone cluster connection, S3A configuration, order schema. |
-| [Compute job](../scripts/compute_job.py) | Delivered-order aggregation, report writing and validation. |
-| [Storage/compute notebook](../notebooks/02-storage-compute.ipynb) | Read and validate report objects without a running Spark cluster. |
+| [Shared Compose file](../shared/docker-compose.yml) | S3, Jupyter, Spark master and scalable worker definitions. |
+| [Runtime Dockerfile](../shared/runtime/Dockerfile) | Python, Java, Spark and compatible S3A dependencies. |
+| [Spark session](../shared/scripts/spark_session.py) | Standalone cluster connection, S3A configuration, order schema. |
+| [Compute job](../shared/scripts/compute_job.py) | Delivered-order aggregation, report writing and validation. |
+| [Storage/compute notebook](../shared/notebooks/02-storage-compute.ipynb) | Read and validate report objects without a running Spark cluster. |
 
 ## Quick learning path
 
