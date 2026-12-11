@@ -59,7 +59,7 @@ make seed COUNT=20000
 make inspect
 ```
 
-The first command waits for the S3 endpoint. The second generates a reproducible dataset and uploads it to `raw`; it also creates `curated` and `reports`. The inspection command lists each object as bucket, key and size in bytes. On a fresh stack, expect eight objects in `raw`: four `orders/part-*.csv` files, `restaurants.csv`, `documents.txt`, `events.log` and `manifest.json`. Empty buckets do not produce object-listing rows. Additional objects may be present after other exercises.
+The first command waits for the S3 endpoint. The second generates a reproducible dataset and uploads it to `raw`; it also creates `curated` and `reports`. The inspection command displays aligned `BUCKET`, `BYTES` and `KEY` columns. On a fresh stack, expect eight objects in `raw`: four `orders/part-*.csv` files, `restaurants.csv`, `documents.txt`, `events.log` and `manifest.json`. Empty buckets are marked `(empty)` and have no object size. Additional objects may be present after other exercises.
 
 ### 2. List buckets and upload an object
 

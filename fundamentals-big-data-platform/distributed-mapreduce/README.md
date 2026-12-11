@@ -1,79 +1,79 @@
-# Distributed MapReduce — Parallel Word Count
+# Distributed MapReduce — Kafka Partitioned Shuffle
 
-This standalone lab accompanies [Chapter 7 — Fundamentals of a Modern Big Data Platform](../README.md). It extends the Word Count programming model to independent mapper and reducer processes. RabbitMQ delivers tasks, MongoDB stores job state and intermediate results, and a FastAPI coordinator exposes progress and final counts.
+This standalone laboratory accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It extends [MapReduce Fundamentals](../mapreduce-fundamentals/README.md) from local multiprocessing to independent mapper and reducer containers communicating through Kafka. MongoDB stores input documents, durable intermediate contributions, job metadata and final results. A FastAPI coordinator implements the batch lifecycle explicitly.
 
 ## Learning goals
 
-- Distinguish input splits, map tasks, reducer partitions and worker processes.
-- Observe how multiple mapper containers execute tasks concurrently.
-- Follow intermediate key-value pairs through deterministic partitioning and reduction.
-- Compare distributed results against a sequential reference implementation.
-- Explore the relationship between task acknowledgments, retries and idempotent outputs.
+- Distinguish logical map tasks, Kafka partitions, consumer groups and worker processes.
+- Follow combined key-value pairs through a distributed, key-partitioned Shuffle.
+- Understand the Map barrier and how finite batch processing differs from continuous stream processing.
+- Measure scalability on a reproducible workload and observe communication, serialization and persistence overhead.
+- Explore offset commits, replay, worker failures and idempotent outputs.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    C[Client / demo CLI] -->|Submit and advance job| API[FastAPI coordinator]
-    API -->|Job and progress| DB[(MongoDB)]
-    API --> MQ[map.tasks queue]
-    subgraph MAP[Mapper containers]
-        M1[Mapper 1]
-        M2[Mapper 2]
-        M3[Additional mappers]
-    end
-    MQ --> M1
-    MQ --> M2
-    MQ --> M3
-    M1 -->|Partitioned outputs| DB
-    M2 --> DB
-    M3 --> DB
-    API -->|After all map outputs exist| RQ[reduce.tasks queue]
-    subgraph RED[Reducer containers]
-        R1[Reducer worker 1]
-        R2[Reducer worker 2]
-    end
-    RQ --> R1
-    RQ --> R2
-    DB -->|Read assigned partition| R1
-    DB -->|Read assigned partition| R2
-    R1 -->|Persist result| DB
-    R2 --> DB
-    DB -->|Completed partitions| API
-    API -->|Final counts| C
+    C[Client / demo CLI] --> API[FastAPI batch coordinator]
+    API -->|Persist dataset and job metadata| DB[(MongoDB)]
+    API -->|Document references| IN[Kafka map-input: 8 partitions]
+    IN --> M1[Mapper 1]
+    IN --> M2[Mapper 2..8]
+    DB -->|Read one input document| M1
+    DB -->|Read one input document| M2
+    M1 -->|Combined pairs keyed by word| OUT[Kafka map-output: 8 partitions]
+    M2 -->|Combined pairs keyed by word| OUT
+    M1 -->|Confirmed map completion| DB
+    M2 -->|Confirmed map completion| DB
+    API -->|End markers after map barrier| OUT
+    OUT --> R1[Reducer 1]
+    OUT --> R2[Reducer 2..8]
+    R1 -->|Stage unique pairs, then reduce assigned partitions| DB
+    R2 -->|Stage unique pairs, then reduce assigned partitions| DB
+    DB -->|Job status and final counts| API
+    API --> C
 ```
 
-The queues `map.tasks` and `reduce.tasks` belong to the same RabbitMQ broker. All workers of a role compete for messages on the corresponding queue. A mapper container is a worker process, not a single map task: it can execute many tasks over its lifetime. Each document is one logical input split in this example. Reducer tasks operate on partitions, which may contain several keys.
-
-| Component | Role | Access |
+| Service | Role | Access |
 | --- | --- | --- |
-| `coordinator` | Job creation, task publication, progress and final result | [Swagger UI](http://localhost:8008/docs) |
-| `rabbitmq` | Durable queues and task delivery | [RabbitMQ Management](http://localhost:15677), `lab` / `lab` |
-| `mongo` | Jobs, mapped outputs and reduced outputs | Internal `mongo:27017` |
-| `mongo-express` | Inspect documents and intermediate state | [Mongo Express](http://localhost:8087) |
-| `mapper` | Consume map tasks, combine locally, partition and persist outputs | Two replicas at startup; scalable |
-| `reducer` | Consume reduce tasks, merge partial counts for a partition | Two replicas at startup |
-| `tools` | Generate input, drive the coordinator and compare results | On-demand CLI |
+| `kafka` | Kafka 4.1.1 single-node KRaft broker/controller | Host `localhost:29098`; containers `kafka:19092` |
+| `kafka-ui` | Topics, partitions, messages, consumer groups and lag | [Kafbat UI](http://localhost:8091) |
+| `coordinator` | Dataset creation, scheduling and status | [Swagger UI](http://localhost:8008/docs) |
+| `mongo` | Durable application state and input documents | Internal `mongo:27017` |
+| `mongo-express` | Inspect database `distributed_kafka` | [Mongo Express](http://localhost:8087) |
+| `mapper` | Map, Combine and publish Shuffle records | Consumer group `mapreduce-mappers` |
+| `reducer` | Consume, deduplicate and reduce partition records | Consumer group `mapreduce-reducers` |
+| `tools` | CLI, assertions and benchmark runner | On-demand container |
+
+### Kafka concepts used in this lab
+
+The broker stores records in topics. Each partition is an ordered log; consumer groups assign partitions to independent workers. The input topic distributes document references, while the output topic routes each word to a fixed partition for Shuffle. Committed offsets record consumption progress; a worker can replay uncommitted records after a failure, so durable contributions must be idempotent. Kafka itself does not execute Map or Reduce.
+
+Kafka 4.1.1 uses **KRaft (Kafka Raft)**, its built-in consensus-based metadata management, without ZooKeeper. Here one container combines the broker and controller roles for a lightweight classroom deployment. The broker serves records; the controller manages cluster metadata. With one broker/controller and replication factor one, this setup has no broker or controller high availability. Multiple mapper/reducer containers demonstrate application-level distributed execution, not a fault-tolerant Kafka cluster.
 
 ### Execution lifecycle
 
-1. `POST /jobs` creates a job document containing the input, reducer count and synthetic task delay.
-2. `POST /jobs/{jid}/advance` publishes map tasks for missing map outputs. Each message contains a job ID and document index; workers read the input from MongoDB.
-3. A mapper normalizes words, performs local combining, partitions the pairs and persists one logical output per document. It acknowledges the task after the database write.
-4. Once all map outputs exist, a subsequent `advance` request publishes one reduce task per missing partition. Reducers fetch mapped outputs, select their assigned partition and sum counts by key.
-5. The coordinator combines the disjoint reducer results after all reducer outputs exist. The demo CLI drives this lifecycle by polling and calling `advance`; job submission alone does not run the whole pipeline.
+1. A dataset contains one MongoDB document per input split. A job references a dataset rather than embedding all text in a single BSON record.
+2. The coordinator publishes one record per document to `map-input`, assigning input splits round-robin to eight partitions. Mapper containers share the same consumer group.
+3. Each mapper reads its input document, applies Map and a local Combiner, and publishes one record per distinct word in that document to `map-output`. A record contains the job ID, document index, word and partial count. Its Kafka key is the word; the explicit partition is `SHA256(word)[:8] mod 8` interpreted as an unsigned big-endian integer. All occurrences of a word therefore reach the same partition.
+4. A mapper marks the task complete in MongoDB only after Kafka confirms delivery, then commits the input offset. Reducers may already be consuming Shuffle records and persisting unique contributions, but do not finalize a partition yet.
+5. After all logical maps are complete, the coordinator publishes one end marker to every output partition, including empty partitions. Each marker carries the expected count of unique contributions and word occurrences. Kafka preserves order within a partition, so the marker follows all logically required records for that job.
+6. A reducer consumes a partition, stores contributions using stable IDs (`job:document:word`), and on the end marker sums counts by word in Python. It validates expected counts, persists a single result per logical partition and commits the processed offsets. The coordinator merges the disjoint partition results only after all eight have completed.
+
+Map and Shuffle overlap; reducer staging also overlaps Map. The final Reduce operation begins for a partition when its end marker arrives. Kafka handles record transport and partition assignment, not the MapReduce algorithm or batch scheduling. The CLI drives `advance` calls; the coordinator is not an autonomous job scheduler.
 
 ### Source code
 
 | File | Responsibility |
 | --- | --- |
-| [`app/wordcount.py`](app/wordcount.py) | Sequential Word Count and reference result |
-| [`app/model.py`](app/model.py) | Stable hash partitioning, map output and reduction |
-| [`app/coordinator.py`](app/coordinator.py) | FastAPI job lifecycle and progress calculation |
-| [`app/worker.py`](app/worker.py) | RabbitMQ consumers, output persistence and acknowledgments |
-| [`app/infra.py`](app/infra.py) | MongoDB connection, durable queues and publisher confirms |
-| [`app/demo.py`](app/demo.py) | Dataset generation, polling and assertions |
-| [`docker-compose.yml`](docker-compose.yml) | Services and worker replication |
+| [`app/wordcount.py`](app/wordcount.py) | Map, Combine and reference pipeline |
+| [`app/datasets.py`](app/datasets.py) | Deterministic samples, synthetic text, sequential reference |
+| [`app/model.py`](app/model.py) | Partitioning, Shuffle records, end markers, reduction |
+| [`app/infra.py`](app/infra.py) | Kafka clients, delivery confirmations, offset commits, MongoDB indexes |
+| [`app/coordinator.py`](app/coordinator.py) | Datasets, batch lifecycle and progress |
+| [`app/worker.py`](app/worker.py) | Independent mapper and reducer consumers |
+| [`app/demo.py`](app/demo.py) | CLI, group readiness, correctness assertions and benchmarks |
+| [`docker-compose.yml`](docker-compose.yml) | Kafka, MongoDB and scalable worker services |
 
 ## Quick Demo (10–15 minutes)
 
@@ -83,33 +83,35 @@ From `distributed-mapreduce/`:
 make demo
 ```
 
-The command starts two mapper containers and two reducer containers, runs a job with 12 documents, scales the mapper service to four containers and repeats the same job. The expected result in both configurations is:
+This starts the stack with two mapper and two reducer containers, waits for consumer group assignment and submits 12 small documents. It prints progress only when it changes, followed by compact JSON and a correctness assertion.
 
 ```json
 {"big": 24, "cloud": 12, "data": 12, "orders": 12}
 ```
 
-The output displays map/reduce progress, hostnames of mapper containers that completed tasks, the final result and elapsed seconds. Both runs assert equality with the sequential reference. Open the interfaces below to examine the corresponding job records. The walkthrough reproduces the experiment step by step and allows you to watch the queues while tasks execute.
+Expected: 12 completed map tasks, eight completed reduce partitions (including empty ones), 60 raw pairs and 48 combined Shuffle records. The eight partition occurrence counts are `[0, 0, 0, 12, 12, 0, 0, 36]`. Container identities and execution times vary. The tiny input is for understanding the workflow, not measuring speedup.
 
-## 1. Start the stack and inspect the workers
+## 1. Start and inspect the stack
 
 ```bash
 make up
 make status
+make groups
 ```
 
-Open [RabbitMQ Management](http://localhost:15677) with username `lab` and password `lab`. In **Queues and Streams**, locate `map.tasks` and `reduce.tasks` after the workers initialize. Each queue is durable. Inspect the consumer count: two map consumers and two reduce consumers should connect when startup completes. The consumers use a prefetch count of one, limiting each worker to one unacknowledged message at a time.
+Open Kafbat UI and inspect `map-input` and `map-output` under Topics. Each has eight partitions and replication factor one. Under Consumers, inspect `mapreduce-mappers` and `mapreduce-reducers`. Each group initially contains two workers; a worker may own multiple partitions. Kafka lag is the difference between log-end and committed consumer offsets, not the number of unprocessed logical jobs. Retention preserves messages after consumption.
 
-Open [Mongo Express](http://localhost:8087), database `distributed`. Collections `jobs`, `maps` and `reduces` appear when documents are written. Open [Swagger UI](http://localhost:8008/docs) to see the job endpoints.
+Open Swagger and Mongo Express. In `distributed_kafka`, collections appear as data is written. The lab uses a single Kafka broker and a single MongoDB instance, not a high-availability deployment.
 
-## 2. Preview the input and run a job
+## 2. Run and inspect the small workload
 
 ```bash
 make seed COUNT=12
-make run-job COUNT=12 DELAY=0.4
+make run-job COUNT=12
+make job-status
 ```
 
-`make seed` previews the first three generated documents; it does not persist a separate input dataset. `make run-job` generates and submits the actual input. The following three patterns repeat four times:
+`make seed` persists a dataset and prints its ID. By default `make run-job` creates a fresh sample dataset; reuse a previously generated dataset with `make run-job DATASET_ID=<dataset_id>`. For the sample, these patterns repeat four times:
 
 ```text
 big data cloud orders
@@ -117,98 +119,96 @@ big data cloud orders big
 big data cloud orders big big
 ```
 
-The same `big` key occurs 24 times; the other three keys occur 12 times each. `DELAY` is an artificial sleep in each map task, in seconds, so concurrency is easier to observe. It is not representative of the cost of Word Count on real datasets.
+Inspect these collections in Mongo Express, filtering by the printed job ID or dataset ID:
 
-While the command runs, refresh RabbitMQ's queue details. **Ready** messages are waiting for a worker, **Unacked** messages have been delivered but not yet acknowledged, and the consumer count shows the available workers. The map queue is populated first; reduce tasks are published only after the map barrier is satisfied. With the small dataset these transitions may be brief. To observe them for longer, run `make run-job COUNT=40 DELAY=1` in another terminal.
-
-The CLI polls the job API and displays fields such as `mapped`, `map_total`, `reduced`, `reduce_total`, `mapper_workers`, `partition_occurrences` and `elapsed_seconds`. When `state` is `complete`, `result` contains the global counts. Copy the job ID to identify the run in Mongo Express or Swagger.
-
-## 3. Inspect the intermediate results and partitions
-
-Open the `distributed` database in Mongo Express. Locate the documents for the job ID returned in the terminal:
-
-| Collection | Fields to inspect | Meaning |
+| Collection | Fields | Meaning |
 | --- | --- | --- |
-| `jobs` | `_id`, `documents`, `reducers`, `delay` | Input and execution configuration |
-| `maps` | `job`, `index`, `worker`, `buckets` | One completed map task and its per-partition outputs |
-| `reduces` | `job`, `index`, `worker`, `result` | One completed partition reduction |
+| `datasets` | `_id`, `count`, `tokens`, `reference` | Dataset metadata and sequential reference |
+| `documents` | `dataset`, `index`, `content` | Individual input splits |
+| `jobs` | `dataset`, `input_published`, `end_published` | Batch scheduling state |
+| `maps` | `index`, `pairs`, `occurrences`, `worker` | Confirmed map completion and partition metrics |
+| `shuffle` | `job`, `index`, `word`, `count`, `partition` | Unique combined contribution per document and word |
+| `reduces` | `index`, `result`, `worker` | One final result per partition |
 
-A mapper applies a local combiner before partitioning. The partition function hashes each word deterministically with SHA-256 and computes the remainder modulo the number of reducers. For the first document, the expected `buckets` field is:
+Inspect Kafka messages in `map-output`. The words `big` and `data` always use partition 7; `cloud` uses 3 and `orders` uses 4. End markers use explicit partition numbers. Empty partitions still produce empty results. The total number of records in the topic includes all jobs, markers and possible duplicate deliveries; it is not the same as `shuffled_pairs` in a job's status.
 
-```json
-[
-  [["orders", 1]],
-  [["big", 1], ["cloud", 1], ["data", 1]]
-]
-```
-
-For this input and two partitions, `orders` always belongs to partition 0; `big`, `cloud` and `data` always belong to partition 1. The default 12-document run has `partition_occurrences: [12, 48]`, counting occurrences before local aggregation. Both reducer tasks have work, but the load is not necessarily balanced. Equal keys must reach the same partition for correct reduction.
-
-The complete job has 12 logical map records and two logical reduce records. Reducer 0's output contains `orders: 12`; reducer 1 contains `big: 24`, `cloud: 12`, `data: 12`. Reducer index denotes a logical partition, not a particular container identity. The `worker` field identifies which container processed that task.
-
-Use the terminal to retrieve the latest job:
-
-```bash
-make job-status
-```
-
-Or inspect any particular job with `GET /jobs/{jid}` in Swagger. The final result is `null` until all reduce partitions have completed.
-
-## 4. Scale mapper workers and compare executions
+## 3. Scale workers and run a larger workload
 
 ```bash
 make scale-mappers WORKERS=4
-make status
-make run-job COUNT=12 DELAY=0.4
-make job-status
+make scale-reducers WORKERS=4
+make groups
+make run-job MODE=synthetic COUNT=128 WORDS=20000
 ```
 
-`make scale-mappers` starts additional mapper replicas without changing the number of logical tasks or reduce partitions. Verify that RabbitMQ reports four map consumers after they connect. Compare `mapper_workers` and elapsed time with the previous run. The same 12 documents produce the same result regardless of which worker executes each task.
+A synthetic job contains 2.56 million words with a vocabulary of 256 keys by default. `COUNT` specifies the number of documents in `run-job` and `seed`; `WORDS` specifies words per document. The same seed gives the same text as Lab 1. Worker containers and logical tasks are independent: increasing workers does not change the eight partitions or the input documents. With more than eight consumers in a group, extra consumers would be idle.
 
-The experiment illustrates concurrent scheduling rather than a throughput benchmark. Startup, queue delivery, MongoDB access, the two-second status polling interval and scheduling overhead affect elapsed time. The number of workers recorded may be lower than the number of configured containers if some workers receive no tasks. To make concurrency easier to see, repeat with a larger input and a higher delay.
+Use `make job-status JOB_ID=<job_id>` to inspect a particular run. The API returns all results; the run CLI only previews the first ten keys if there are more than twenty distinct words.
 
-## 5. Submit and follow a job from Swagger
+## 4. Benchmark distributed execution
 
-In [Swagger UI](http://localhost:8008/docs), expand `POST /jobs`, select **Try it out**, and submit:
+```bash
+# Smaller experiment: 2.56 million words, one repeat per configuration
+make benchmark DOCUMENTS=128 WORDS=20000 WORKER_COUNTS=1,2,4 REPEATS=1
+
+# Default: 12.8 million words, same input as Lab 1
+make benchmark
+```
+
+The default benchmark generates 256 documents × 50,000 words with seed 42, then reuses that dataset for every run. The configurations are 1, 2, 4 and 8 mapper containers **and the same number of reducer containers**. Eight logical partitions per topic remain fixed. Each configuration waits for both consumer groups to stabilize before submitting jobs, and runs three repetitions. Every result must equal the sequential reference. Dataset creation, worker startup and group stabilization are outside the measured interval; Kafka delivery, MongoDB reads/writes, scheduling and offset processing on the critical path are included. Total time ends when the last partition result is persisted, not when all offsets have necessarily committed.
+
+The final table reports the medians:
+
+| Column | Meaning |
+| --- | --- |
+| `N` | Number of workers **per role** (2N total) |
+| `Map+send` | Time from input publication start until last map completion |
+| `Tail` | Time from last map completion until final partition result; includes barrier scheduling and remaining Shuffle/Reduce |
+| `Total` | End-to-end job execution time |
+| `Speedup` | Total for 1+1 workers / total for N+N workers |
+| `Efficiency` | Speedup / N, expressed as a percentage |
+| `Map used`, `Reduce used` | Median number of distinct worker hostnames that recorded completed logical tasks |
+
+Map, Shuffle and staging overlap, so the benchmark does not claim independent sequential phase durations. Medians of individual columns need not sum to the median total. More workers may be slower because of broker and database contention, partition skew, container resource limits and message/offset overhead. No artificial task delay is used. Compare with the local benchmark from Lab 1 using the same `DOCUMENTS`, `WORDS` and `SEED`; local multiprocessing and distributed processing measure different execution architectures. The distributed speedup baseline is one mapper plus one reducer, **not** the single-process time from Lab 1.
+
+The benchmark keeps jobs, staged records and Kafka logs for inspection. Run one stack at a time; on limited-memory Docker hosts start with `WORKER_COUNTS=1,2,4 REPEATS=1`. The 8+8 configuration can be resource-intensive. Keep sufficient disk space for repeated runs and clean up with `make reset` when no longer needed.
+
+## 5. Submit a job using the API
+
+Open Swagger, call `POST /jobs` with inline text:
 
 ```json
 {
-  "documents": ["big data big", "data cloud", "orders cloud data"],
-  "reducers": 2,
-  "delay": 0.3
+  "documents": ["big data big", "data cloud", "orders cloud data"]
 }
 ```
 
-Copy the returned `job_id` and execute `POST /jobs/{jid}/advance` with it. Poll `GET /jobs/{jid}` until `mapped` reaches `3`. Execute `advance` again to schedule reducers, then poll until completion. The expected result is `big: 2`, `cloud: 2`, `data: 3`, `orders: 1`.
+Copy the returned job ID. Call `POST /jobs/{jid}/advance` to publish input references. Poll `GET /jobs/{jid}`. Once all maps are complete, call `advance` again to publish the end markers. Poll until `state` is `complete`. Expected result: `big: 2`, `cloud: 2`, `data: 3`, `orders: 1`.
 
-The CLI can also continue the most recently created job automatically:
+For larger generated data, use `POST /datasets` followed by `POST /jobs` with `{"dataset_id":"..."}`. `GET /datasets/{did}` returns metadata and reference counts. `make resume JOB_ID=<job_id>` automatically advances a submitted job and verifies its result. Only one coordinator process is intended in this lab; its in-process lock serializes advance calls.
 
-```bash
-docker compose run --rm tools python -m app.demo wait
-```
-
-This explicit scheduling shows the dependency between map and reduce phases. A production framework would normally provide its own autonomous scheduler and a distributed shuffle protocol.
-
-## 6. Observe task retry and partition skew
+## 6. Explore replay, failures and data skew
 
 ### Worker failure
 
 ```bash
 make demo-worker-failure
+make job-status
+make groups
+docker compose logs mapper
 ```
 
-The command submits a 40-document job with a one-second map delay, stops the mapper containers abruptly, starts two mappers and waits for completion. In RabbitMQ, an unacknowledged message becomes eligible for redelivery when its consumer connection closes. Depending on timing, some tasks may not yet have been received when the workers stop.
+The job requests a one-time fault injection. One mapper deliberately exits after Kafka confirms its Shuffle records but **before** its logical map completion is stored and before committing its input offset. Docker's `restart: on-failure` restarts it. The input record can be replayed and the mapper publishes its contributions again. Reducers store contributions by `job:document:word` using insert-if-absent semantics; duplicate delivery cannot increase the count. The fault is registered once per job in the `failures` collection. The final result must still equal the reference (`big: 79`, `cloud: 40`, `data: 40`, `orders: 40`).
 
-Inspect `maps` in Mongo Express. Each logical output has a stable `_id` of the form `job_id:index`. The worker writes with `$setOnInsert` and acknowledges only after a successful write. Repeated deliveries therefore do not accumulate counts twice. Look for all 40 map outputs and two reduce outputs, with final counts `big: 79`, `cloud: 40`, `data: 40`, `orders: 40`; container hostnames may differ from the original workers. Inspect errors, if any, with `docker compose logs mapper reducer`. This experiment does not simulate failure of the coordinator, broker or database themselves.
+The producer's idempotence handles producer retries within a session, not application-level replay across a crash. Consumers commit only after confirmed downstream publication/durable writes. The design is at-least-once delivery with idempotent application outputs, not a cross-system exactly-once transaction. The experiment demonstrates mapper failure only; broker, coordinator and database disaster recovery are outside this lab.
 
 ### Data skew
 
 ```bash
 make demo-data-skew COUNT=40
-make job-status
 ```
 
-The generated documents contain 30 occurrences of `big` and one of `data`. Both keys hash to partition 1 with two reducers. The expected output is `big: 1200`, `data: 40`; `partition_occurrences` is `[0, 1240]`. Local combining reduces the number of emitted records but does not change the count of occurrences assigned to each partition. Observe that a reducer can have an empty partition while another handles all keys. Partitioning by key ensures correctness but does not guarantee balanced work.
+Each document contains 30 occurrences of `big` and one of `data`. Both keys hash to partition 7; the result is `big: 1200`, `data: 40`, and the partition occurrence distribution is `[0, 0, 0, 0, 0, 0, 0, 1240]`. Combining reduces record volume but does not change the key assignment. More workers cannot split a single logical partition between simultaneous consumers in the same group.
 
 ## Testing and cleanup
 
@@ -219,8 +219,8 @@ make logs
 make down
 ```
 
-The unit tests cover deterministic partitioning, aggregation and the reference dataset. `make run-job` and `make demo` perform integration assertions against the reference algorithm. If a job stalls, inspect the queues, container logs and `make job-status`; use the explicit `wait` command to resume the latest job. Unexpected processing errors are requeued, so repeated errors require inspecting the input and logs rather than resubmitting indefinitely.
+Unit tests verify deterministic datasets, partitioning, combined counts, empty partitions, expected marker counts, replay deduplication semantics and CLI output. `make demo`, `make benchmark` and `make demo-worker-failure` perform integration assertions against the reference. If a job stalls, inspect group lag, worker logs and job status, then use `make resume`. Unexpected consumer failures stop the process so uncommitted records can be retried on restart; persistent malformed records or infrastructure errors require diagnosis rather than unlimited retries.
 
-`make down` stops the services but preserves MongoDB and RabbitMQ volumes. `make reset` deletes the lab's persisted jobs, results and queues. Do not run it if you want to retain experiment data.
+`make down` retains MongoDB and Kafka volumes. `make reset` removes the current lab's volumes and job history. Do not delete Kafka offsets or topic data independently of MongoDB if you need to resume existing jobs. These are localhost-only teaching services without production authentication.
 
-This is a distributed execution example using multiple processes on a single Docker host. Intermediate data is stored in MongoDB rather than exchanged through a production network shuffle, and there is no data-local scheduling or high-availability cluster. The essential concepts are task distribution, phase coordination, partitioned reduction and retry-safe logical outputs.
+This lab models distributed execution through independent container processes on one Docker host. It is not Hadoop: it has no HDFS data locality, distributed broker replication, production sort/merge Shuffle or autonomous scheduler. Lab 4 uses Kafka for continuously arriving events and windowing, while this lab explicitly marks the completion of a bounded batch.

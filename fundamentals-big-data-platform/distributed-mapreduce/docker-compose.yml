@@ -16,25 +16,58 @@ services:
     ports: ["127.0.0.1:8087:8081"]
     depends_on:
       mongo: {condition: service_healthy}
-  rabbitmq:
-    image: rabbitmq:3.13.7-management
+  kafka:
+    image: apache/kafka:4.1.1
+    hostname: kafka
+    ports:
+      - "127.0.0.1:29098:9092"   # host: localhost:29098; containers: kafka:19092
     environment:
-      RABBITMQ_DEFAULT_USER: lab
-      RABBITMQ_DEFAULT_PASS: lab
-    ports: ["127.0.0.1:15677:15672"]
-    volumes: [rabbit_data:/var/lib/rabbitmq]
+      CLUSTER_ID: '4L6g3nShT-eMCtK--X86sw'
+      KAFKA_NODE_ID: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT'
+      KAFKA_LISTENERS: 'CONTROLLER://:29093,PLAINTEXT://:19092,HOST://:9092'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:19092,HOST://localhost:29098'
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     healthcheck:
-      test: [CMD, rabbitmq-diagnostics, -q, ping]
-      interval: 4s
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1"]
+      interval: 5s
       timeout: 5s
       retries: 30
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.5.0
+    # Local-only: the example Kafka cluster has no authentication.
+    ports:
+      - "127.0.0.1:8091:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: distributed-mapreduce
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+    depends_on:
+      kafka:
+        condition: service_healthy
+  topics:
+    image: apache/kafka:4.1.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-ec"]
+    command: ["/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic map-input --partitions 8 --replication-factor 1 && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic map-output --partitions 8 --replication-factor 1"]
   coordinator:
     build: .
     command: [uvicorn, app.coordinator:app, --host, 0.0.0.0, --port, "8000"]
     ports: ["127.0.0.1:8008:8000"]
     depends_on: &deps
       mongo: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      topics: {condition: service_completed_successfully}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 3s
@@ -57,4 +90,4 @@ services:
       coordinator: {condition: service_healthy}
 volumes:
   mongo_data:
-  rabbit_data:
+  kafka_data:

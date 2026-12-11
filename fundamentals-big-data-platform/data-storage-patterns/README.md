@@ -1,6 +1,6 @@
 # Data Storage Patterns — Data Lake, Warehouse and Marts
 
-This standalone lab accompanies [Chapter 7 — Fundamentals of a Modern Big Data Platform](../README.md). It follows synthetic FTGO order data from its original JSON representation to a curated relational dataset and two analytical views. A local Docker volume represents the raw storage layer; PostgreSQL represents the warehouse and domain-specific marts.
+This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It follows synthetic FTGO order data from its original JSON representation to a curated relational dataset and two analytical views. A local Docker volume represents the raw storage layer; PostgreSQL represents the warehouse and domain-specific marts.
 
 ## Learning goals
 
@@ -33,7 +33,7 @@ The raw and staged files are persisted in the `raw_data` volume mounted at `/dat
 | `tools` | Generate, ingest, transform, inspect and query data | On-demand Python CLI |
 | `raw_data` | Persistent staged and raw JSONL files | `/data` inside `tools` |
 | `postgres` | Warehouse tables, quality counts and mart views | Internal `postgres:5432` |
-| `adminer` | SQL queries and database exploration | [Adminer](http://localhost:8088) |
+| `adminer` | SQL queries and database exploration | [Adminer](http://localhost:8090) |
 
 ### Data model
 
@@ -119,7 +119,7 @@ make query-warehouse
 
 The ETL job reads the raw snapshot, selects order records, validates required fields and nonnegative integer measures, converts date strings to dates, flattens restaurant attributes and deduplicates by `order_id`. It replaces the warehouse rows and quality counts in a single PostgreSQL transaction.
 
-The expected quality report is:
+The terminal prints SQL results as aligned tables with column headings and a row count. The raw JSONL inspection still shows one source record per line. The expected quality report is:
 
 | reason | total |
 | --- | ---: |
@@ -143,7 +143,7 @@ The warehouse enforces a schema at write time: `order_id` is the primary key, al
 
 ## 4. Inspect the warehouse with Adminer
 
-Open [http://localhost:8088](http://localhost:8088) and enter:
+Open [http://localhost:8090](http://localhost:8090) and enter:
 
 | Field | Value |
 | --- | --- |

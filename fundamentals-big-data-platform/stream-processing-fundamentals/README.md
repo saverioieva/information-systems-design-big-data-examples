@@ -1,6 +1,6 @@
 # Stream Processing Fundamentals — Event Time, Windows and State
 
-This standalone lab accompanies [Chapter 7 — Fundamentals of a Modern Big Data Platform](../README.md). It processes synthetic order events from Kafka and incrementally maintains order counts and revenue in PostgreSQL. A FastAPI endpoint exposes the accepted events, event-time progress and window state. The same accepted input is also aggregated as a bounded batch for comparison.
+This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It processes synthetic order events from Kafka and incrementally maintains order counts and revenue in PostgreSQL. A FastAPI endpoint exposes the accepted events, event-time progress and window state. The same accepted input is also aggregated as a bounded batch for comparison.
 
 ## Learning goals
 
@@ -35,6 +35,8 @@ Kafka stores the event stream; it does not calculate the windows. The processor 
 | `postgres` | Persistent runs, events and window state | Internal `postgres:5432` |
 | `api` | Read-only view of processing state for a run | [Swagger UI](http://localhost:8009/docs) |
 | `tools` | Producer, inspection CLI and demo assertions | On-demand CLI |
+
+The broker uses the same single-node KRaft configuration as [Distributed MapReduce](../distributed-mapreduce/README.md#kafka-concepts-used-in-this-lab), but here the input is a continuous event stream rather than a bounded batch.
 
 All events for a run are keyed by `run_id`. The topic has one partition, so the example can distinguish producer arrival order from event-time order without cross-partition coordination. Each run has its own event identifiers, maximum event time and aggregate state.
 
@@ -131,7 +133,7 @@ Inspect the completed run using its printed ID (replace the example ID):
 make inspect RUN=demo-REPLACE_WITH_PRINTED_ID
 ```
 
-In Swagger, expand `GET /runs/{run_id}`, click **Try it out**, enter that same ID and execute. Inspect:
+The terminal groups the JSON response by field, keeping each event and window record on a single line when it fits. Long records wrap without dropping fields. In Swagger, expand `GET /runs/{run_id}`, click **Try it out**, enter that same ID and execute. Inspect:
 
 | Response field | Meaning |
 | --- | --- |

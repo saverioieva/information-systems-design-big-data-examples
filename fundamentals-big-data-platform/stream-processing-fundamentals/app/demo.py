@@ -6,6 +6,7 @@ from uuid import uuid4
 from confluent_kafka import Producer
 from app.model import sample, batch_and_tumbling_totals
 from app.store import inspect
+from app.console import compact_json
 
 
 def publish(run, start=0, stop=8):
@@ -95,7 +96,7 @@ def main():
         assert_trace(await_events(run, 8))
         print('PASS: window counts and late-event policy')
     elif mode == 'inspect':
-        print(json.dumps(inspect(run), indent=2))
+        print(compact_json(inspect(run), width=200))
     else:
         raise SystemExit('Unknown command: ' + mode)
 

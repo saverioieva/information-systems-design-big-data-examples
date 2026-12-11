@@ -2,6 +2,7 @@ import json,sys,shutil
 from pathlib import Path
 import psycopg
 from app.model import generate,transform
+from app.console import format_table
 ROOT=Path('/data');STAGED=ROOT/'staged.jsonl';RAW=ROOT/'raw'/'orders.jsonl'
 def records(path):
     with path.open() as f:
@@ -17,7 +18,8 @@ def etl():
     print('Committed snapshot:',quality)
 def show(q):
     with db() as c:
-        cur=c.execute(q);print([x.name for x in cur.description]);print(*cur.fetchall(),sep='\n')
+        cur=c.execute(q)
+        print(format_table([x.name for x in cur.description], cur.fetchall()))
 a=sys.argv[1]
 if a=='generate':
     n=int(sys.argv[2]);assert 0<n<=100000

@@ -6,8 +6,8 @@ Hands-on examples for Chapter 7 of **Information Systems Design and Big Data**. 
 
 | Project | What you will learn | Main technologies |
 | --- | --- | --- |
-| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Implement Word Count through Map, Shuffle and Reduce; inspect intermediate key-value pairs and the effect of a combiner. | Python, FastAPI, MongoDB |
-| [Distributed MapReduce](distributed-mapreduce/README.md) | Execute map tasks on multiple workers, partition intermediate results, coordinate reducers and observe retries. | FastAPI, RabbitMQ, MongoDB, Python workers |
+| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Implement Word Count through Map, Shuffle and Reduce; inspect intermediate key-value pairs and the effect of a combiner; benchmark sequential and local multicore execution. | Python, FastAPI, MongoDB |
+| [Distributed MapReduce](distributed-mapreduce/README.md) | Execute map tasks on multiple workers, use Kafka for key-partitioned Shuffle, coordinate batch completion, benchmark scalability and observe replay. | FastAPI, Kafka, MongoDB, Python workers, Kafbat UI |
 | [Data Storage Patterns](data-storage-patterns/README.md) | Follow data from a raw lake to a curated warehouse and two domain-specific marts; inspect data quality and SQL results. | JSONL, Python ETL, PostgreSQL, Adminer |
 | [Stream Processing Fundamentals](stream-processing-fundamentals/README.md) | Compare batch and incremental aggregation; explore event time, tumbling, sliding and count windows. | Kafka, Python, PostgreSQL, FastAPI, Kafbat UI |
 | [Hadoop Cluster and YARN](hadoop-yarn-cluster/README.md) | Inspect HDFS blocks and replicas, execute actual MapReduce jobs through YARN, explore resource allocation and worker failures. | Hadoop, HDFS, YARN, JobHistory Server, JupyterLab |
@@ -33,13 +33,13 @@ make demo
 make down
 ```
 
-All seven projects provide `make demo` for an introductory scenario. The first run may require substantial image downloads. The infrastructure labs also offer Jupyter notebooks for interactive exploration. Run `make down` in the project directory when finished. To stop every stack from the chapter directory, use `make stop-all`.
+All seven projects provide `make demo` for an introductory scenario. In MapReduce Fundamentals, `make demo-sequential`, `make demo-parallel` and `make benchmark` additionally compare local execution modes using reproducible synthetic text. Distributed MapReduce also provides `make benchmark` with the same synthetic workload, comparing 1, 2, 4 and 8 mapper/reducer workers per role. The first run may require substantial image downloads. The infrastructure labs also offer Jupyter notebooks for interactive exploration. Run `make down` in the project directory when finished. For the Hadoop lab, this stops only Hadoop services; run `make -C .. down` from that lab to stop the entire shared stack, including JupyterLab. To stop every stack from the chapter directory, use `make stop-all`.
 
 ## Infrastructure and shared datasets
 
 The first four projects have independent Compose stacks. The three infrastructure projects share the chapter-level `docker-compose.yml`, `conf/`, `runtime/`, `scripts/`, `notebooks/` and `datasets/` directories. They use Compose profiles (`hadoop`, `s3`, `spark`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
 
-The shared generator creates synthetic FTGO orders in four CSV files, restaurant metadata, a Word Count document, logs and a JSON manifest with exact order counts and delivered revenue. Currency values are integer cents. The default generation uses 20,000 orders and seed 42. The manifest is the reference for validating the analytical report.
+The shared generator creates synthetic FTGO orders in four CSV files, restaurant metadata, a Word Count document, logs and a JSON manifest with exact order counts and delivered revenue. Currency values are integer cents. The default generation uses 20,000 orders and seed 42. The manifest is the reference for validating the analytical report. The terminal generator output shows the same manifest in compact JSON, including daily counts.
 
 The shared infrastructure uses Compose project `bigdata-course`. Other course examples using that same project and volumes must not run simultaneously. Stop the shared stack with chapter-level `make down` before switching to them. Named volumes retain data across shutdowns; `make reset` at chapter level deletes the shared HDFS and S3 volumes. It does not reset the four independent projects.
 

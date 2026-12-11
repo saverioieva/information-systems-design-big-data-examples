@@ -22,9 +22,15 @@ def seed():
     print('Seeded raw; curated and reports buckets ready')
 def inspect():
     s=wait_s3()
+    print(f"{'BUCKET':<10} {'BYTES':>12}  KEY")
     for bucket in BUCKETS:
+        found = False
         for page in s.get_paginator('list_objects_v2').paginate(Bucket=bucket):
-            for o in page.get('Contents',[]):print(bucket,o['Key'],o['Size'])
+            for o in page.get('Contents', []):
+                found = True
+                print(f"{bucket:<10} {o['Size']:>12}  {o['Key']}")
+        if not found:
+            print(f"{bucket:<10} {'-':>12}  (empty)")
 def smoke():
     s=wait_s3();buckets(s);key='lab/smoke.txt';payload=b'big data platform\n'
     s.put_object(Bucket='raw',Key=key,Body=payload,Metadata={'course':'bigdata'})

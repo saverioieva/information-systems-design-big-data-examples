@@ -64,7 +64,7 @@ make seed COUNT=20000
 make inspect
 ```
 
-`make up` starts only the S3 and Jupyter services. The generator uploads four CSV order partitions and supporting files to the `raw` bucket. Observe the `orders/part-*.csv` keys and `manifest.json`. The manifest records the exact number of orders, delivered orders and delivered revenue. `curated` and `reports` are also available.
+`make up` starts only the S3 and Jupyter services. The generator uploads four CSV order partitions and supporting files to the `raw` bucket. Observe the `orders/part-*.csv` keys and `manifest.json`. The generator prints the manifest as compact JSON; it records the exact number of orders, delivered orders, delivered revenue and daily counts. `make inspect` displays bucket, object size and key in aligned columns. `curated` and `reports` are also available.
 
 ### 2. Start a compute cluster
 

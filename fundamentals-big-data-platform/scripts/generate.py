@@ -25,5 +25,16 @@ def generate(root, count=20000, seed=42, parts=4):
     (root/'events.log').write_text('INFO order_created\nERROR payment_failed\nINFO order_delivered\nWARN late_delivery\nERROR payment_failed\n')
     (root/'manifest.json').write_text(json.dumps(totals,indent=2)+'\n')
     return totals
+def format_manifest(totals):
+    """Display daily counts in short rows without changing the JSON payload."""
+    summary = json.dumps({k: v for k, v in totals.items() if k != 'by_date'}, indent=2)
+    days = [json.dumps(k) + ': ' + json.dumps(v) for k, v in totals['by_date'].items()]
+    if not days:
+        return summary[:-2] + ',\n  "by_date": {}\n}'
+    rows = ['    ' + ', '.join(days[i:i+3]) for i in range(0, len(days), 3)]
+    return summary[:-2] + ',\n  "by_date": {\n' + ',\n'.join(rows) + '\n  }\n}'
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--count',type=int,default=20000);p.add_argument('--root',default='/workspace/datasets');p.add_argument('--seed',type=int,default=42);a=p.parse_args();print(json.dumps(generate(a.root,a.count,a.seed),indent=2))
+    p=argparse.ArgumentParser();p.add_argument('--count',type=int,default=20000);p.add_argument('--root',default='/workspace/datasets');p.add_argument('--seed',type=int,default=42);a=p.parse_args()
+    totals=generate(a.root,a.count,a.seed)
+    print(format_manifest(totals))

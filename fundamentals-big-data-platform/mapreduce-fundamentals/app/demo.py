@@ -3,6 +3,7 @@ import sys
 import urllib.request
 
 from app.wordcount import run
+from app.console import compact_json
 
 BASE = 'http://api:8000'
 SAMPLES = [('a', 'Big data big'), ('b', 'Data cloud'), ('c', 'Cloud data data')]
@@ -18,12 +19,12 @@ def call(path, method='GET', data=None):
 
 def seed():
     for name, content in SAMPLES:
-        print(call('/documents', 'POST', {'name': name, 'content': content}))
+        print(json.dumps(call('/documents', 'POST', {'name': name, 'content': content})))
 
 
 def show(title, value):
     print(f'\n=== {title} ===', flush=True)
-    print(json.dumps(value, indent=2), flush=True)
+    print(compact_json(value), flush=True)
 
 
 def demo():
@@ -52,14 +53,14 @@ def main():
     elif a == 'demo':
         demo()
     elif a == 'compare-combiner':
-        print(json.dumps(call('/comparison'), indent=2))
+        print(compact_json(call('/comparison')))
     elif a == 'smoke':
         a = call('/comparison')
         assert a['result'] == {'data': 4, 'big': 2, 'cloud': 2}, a
         assert a['equal_results'] and a['raw_pairs'] == 8 and a['with_combiner'] == 6, a
         print('PASS: expected Word Count and combiner result')
     else:
-        print(json.dumps(call('/' + a, 'POST'), indent=2))
+        print(compact_json(call('/' + a, 'POST')))
 
 
 if __name__ == '__main__':

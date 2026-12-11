@@ -92,7 +92,7 @@ make up
 make status
 ```
 
-`make up` waits for three live DataNodes, exits HDFS safe mode when ready, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
+`make up` waits for three live DataNodes, exits HDFS safe mode when ready, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications using the native Hadoop CLI output. The shared dataset generator prints the manifest as compact JSON, including the daily breakdown. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
 
 ### 2. Generate and upload data
 
