@@ -1,10 +1,24 @@
+-- PostgreSQL: row-oriented heap tables with enforced PK/FK constraints.
 CREATE SCHEMA IF NOT EXISTS warehouse;
 CREATE SCHEMA IF NOT EXISTS marts;
-CREATE TABLE warehouse.orders (
-  order_id text PRIMARY KEY, restaurant_id text NOT NULL, restaurant_name text NOT NULL,
-  customer_id text NOT NULL, day date NOT NULL, amount_cents integer NOT NULL CHECK(amount_cents>=0),
-  delivery_minutes integer NOT NULL CHECK(delivery_minutes>=0)
+CREATE TABLE IF NOT EXISTS warehouse.dim_date (
+    day date PRIMARY KEY, year integer NOT NULL, month integer NOT NULL,
+    day_of_month integer NOT NULL
 );
-CREATE TABLE warehouse.quality (reason text PRIMARY KEY, total integer NOT NULL);
-CREATE VIEW marts.sales AS SELECT day, restaurant_name, count(*) AS orders, sum(amount_cents) AS revenue_cents FROM warehouse.orders GROUP BY day,restaurant_name;
-CREATE VIEW marts.delivery AS SELECT restaurant_name, count(*) AS deliveries, round(avg(delivery_minutes),2) AS avg_minutes FROM warehouse.orders GROUP BY restaurant_name;
+CREATE TABLE IF NOT EXISTS warehouse.dim_restaurant (
+    restaurant_id text PRIMARY KEY, restaurant_name text NOT NULL, cuisine text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS warehouse.dim_customer (
+    customer_id text PRIMARY KEY, segment text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS warehouse.fact_orders (
+    order_id text PRIMARY KEY,
+    day date NOT NULL REFERENCES warehouse.dim_date(day),
+    restaurant_id text NOT NULL REFERENCES warehouse.dim_restaurant(restaurant_id),
+    customer_id text NOT NULL REFERENCES warehouse.dim_customer(customer_id),
+    amount_cents integer NOT NULL CHECK(amount_cents >= 0),
+    delivery_minutes integer NOT NULL CHECK(delivery_minutes >= 0)
+);
+CREATE TABLE IF NOT EXISTS warehouse.quality (
+    reason text PRIMARY KEY, total integer NOT NULL
+);

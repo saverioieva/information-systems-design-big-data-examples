@@ -1,5 +1,14 @@
 name: ch7-storage-patterns
 services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.47
+    command: [mini, -dir=/data, -ip.bind=0.0.0.0]
+    environment:
+      AWS_ACCESS_KEY_ID: lab
+      AWS_SECRET_ACCESS_KEY: lab-secret
+      S3_BUCKET: raw
+    ports: ["127.0.0.1:8334:8333"]
+    volumes: [lake_data:/data]
   postgres:
     image: postgres:16.6
     environment:
@@ -7,13 +16,32 @@ services:
       POSTGRES_USER: lab
       POSTGRES_PASSWORD: lab
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - pg_star_data:/var/lib/postgresql/data
       - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./sql/views.sql:/docker-entrypoint-initdb.d/02-views.sql:ro
     healthcheck:
       test: [CMD-SHELL, pg_isready -U lab -d analytics]
       interval: 3s
       timeout: 5s
       retries: 30
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      CLICKHOUSE_USER: lab
+      CLICKHOUSE_PASSWORD: lab
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports: ["127.0.0.1:8123:8123"]
+    volumes:
+      - ch_data:/var/lib/clickhouse
+      - ./sql/clickhouse.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./sql/views.sql:/docker-entrypoint-initdb.d/02-views.sql:ro
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: [CMD, clickhouse-client, --user, lab, --password, lab, --query, "SELECT 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
   adminer:
     image: adminer:4.8.1
     ports: ["127.0.0.1:8090:8080"]
@@ -22,9 +50,20 @@ services:
   tools:
     build: .
     profiles: [tools]
-    volumes: [raw_data:/data]
+    volumes: [staged_data:/data]
+    environment:
+      AWS_ACCESS_KEY_ID: lab
+      AWS_SECRET_ACCESS_KEY: lab-secret
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      S3_ENDPOINT: http://seaweedfs:8333
     depends_on:
       postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+      seaweedfs: {condition: service_started}
 volumes:
-  pg_data:
-  raw_data:
+  staged_data:
+  lake_data:
+  pg_star_data:
+  ch_data:
