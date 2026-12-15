@@ -3,6 +3,7 @@
 This is a compute-only experiment: no HTTP, MongoDB, or external broker.
 """
 import argparse
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -106,22 +107,33 @@ def benchmark(documents, words, counts, repeats, seed, use_combiner):
     print(f'Generating {documents:,} documents x {words:,} words (seed={seed})...', flush=True)
     data = synthetic_documents(documents, words, seed)
     tokens = documents * words
+    report_runs(lambda workers: execute(data, workers=workers, use_combiner=use_combiner),
+                tokens, counts, repeats, use_combiner,
+                reference=dict(Counter(word for doc in data for word in doc['content'].split())))
+
+
+def report_runs(runner, tokens, counts, repeats, use_combiner, reference=None):
+    """Use identical metrics and correctness checks for both benchmark modes."""
     print(f'Tokens: {tokens:,}; combiner: {use_combiner}; repetitions: {repeats}')
     print(f'CPU affinity: {len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()} '
           '(container CPU quotas may be lower)')
     print('Median wall-clock seconds; process startup, IPC and shutdown included in total.')
     print('Map W and Reduce W: median number of distinct processes executing tasks per phase.')
     print(f'{"Workers":>7} {"Map W":>7} {"Reduce W":>8} {"Map":>9} {"Shuffle":>9} {"Reduce":>9} {"Total":>9} {"Speedup":>9} {"Efficiency":>11}', flush=True)
-    reference = None
     baseline = None
+    expected_shuffled = None
     for workers in [1, *counts]:
         runs = []
         for _ in range(repeats):
-            execution = execute(data, workers=workers, use_combiner=use_combiner)
+            execution = runner(workers)
             if reference is None:
                 reference = execution.result
-            if execution.result != reference or sum(execution.result.values()) != tokens:
-                raise AssertionError('Word Count results differ or token count is incorrect')
+            if expected_shuffled is None:
+                expected_shuffled = execution.shuffled_pairs
+            if (execution.result != reference or sum(execution.result.values()) != tokens
+                    or execution.raw_pairs != tokens
+                    or execution.shuffled_pairs != expected_shuffled):
+                raise AssertionError('Word Count results or intermediate pair counts differ')
             runs.append(execution)
         m, s, r, total = [median(getattr(run, field) for run in runs) for field in
                           ('map_seconds', 'shuffle_seconds', 'reduce_seconds', 'total_seconds')]
@@ -160,7 +172,7 @@ def main():
     b = commands.add_parser('benchmark')
     b.add_argument('--documents', type=positive, default=256)
     b.add_argument('--words', type=positive, default=50000)
-    b.add_argument('--workers', type=worker_counts, default=[2, 4])
+    b.add_argument('--workers', type=worker_counts, default=[2, 4, 8])
     b.add_argument('--repeats', type=positive, default=3)
     b.add_argument('--seed', type=int, default=42)
     b.add_argument('--combiner', action=argparse.BooleanOptionalAction, default=True)

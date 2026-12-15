@@ -1,6 +1,6 @@
 # MapReduce Fundamentals — Word Count in a Microservice
 
-This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It implements Word Count with the MapReduce programming model. Documents are submitted through a REST API and persisted in MongoDB. Each REST stage reads the stored output of the preceding stage and persists its own output; the computation takes place sequentially in a single Python process. A separate local experiment compares sequential execution with multicore multiprocessing using the same MapReduce functions.
+This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It implements Word Count with the MapReduce programming model. Documents are submitted through a REST API and persisted in MongoDB. Each REST stage reads the stored output of the preceding stage and persists its own output; the computation takes place sequentially in a single Python process. Two local benchmarks compare sequential execution with multicore multiprocessing using the same MapReduce functions: one in memory and one with MongoDB-backed stage boundaries.
 
 ## Learning goals
 
@@ -8,7 +8,7 @@ This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals 
 - Follow intermediate key-value pairs through Map, Shuffle and Reduce and inspect each persisted stage in Mongo Express.
 - Observe how independent documents can be processed using the same function.
 - Compare intermediate data with and without a local combiner.
-- Measure local multicore speedup, process overhead and the effect of dataset size.
+- Measure local multicore speedup, process overhead, the effect of dataset size, and the cost of persisting intermediate data.
 
 ## Architecture
 
@@ -36,9 +36,9 @@ flowchart LR
 | Component | Role | Access |
 | --- | --- | --- |
 | `api` | REST endpoints, orchestration of the computation | [Swagger UI](http://localhost:8007/docs) |
-| `mongo` | Persistent input, intermediate and final collections in `lab` | Internal `mongo:27017` |
+| `mongo` | Persistent input, intermediate and final collections in `lab` and `lab_benchmark` | Internal `mongo:27017` |
 | `mongo-express` | Browser-based database inspection | [Mongo Express](http://localhost:8086) |
-| `tools` | On-demand Python CLI sending HTTP requests | `make` commands |
+| `tools` | On-demand Python CLI for REST demos and local benchmarks | `make` commands |
 
 FastAPI retrieves the documents from MongoDB and applies `map_fn` to each document. The optional combiner operates on each document's mapped pairs before Shuffle. Shuffle reads the saved intermediate pairs; Reduce reads the saved groups. The computation takes place in Python, not inside MongoDB. All stage outputs are persisted and also returned to the caller.
 
@@ -50,7 +50,7 @@ FastAPI retrieves the documents from MongoDB and applies `map_fn` to each docume
 | `results` | One record per word: final count |
 | `pipeline` | Last completed stage and combiner setting |
 
-This lab maintains one current pipeline, not a history of jobs. A new input document or a new Map execution invalidates and clears the old derived results. Re-running Shuffle clears Shuffle and Reduce output; re-running Reduce replaces its results. Requests for a missing predecessor or a different combiner setting return HTTP 409. `POST /wordcount` runs all three stages in sequence. The status survives API restarts; stage writes are marked complete only after the output is stored. Use the REST API to modify documents (direct edits in Mongo Express bypass invalidation). The single API process serializes pipeline operations; this is a small teaching example, not a transactional or multi-job production pipeline. Large datasets can exceed MongoDB document-size or memory limits, so use the compute-only benchmark for scalability experiments.
+This lab maintains one current pipeline, not a history of jobs. A new input document or a new Map execution invalidates and clears the old derived results. Re-running Shuffle clears Shuffle and Reduce output; re-running Reduce replaces its results. Requests for a missing predecessor or a different combiner setting return HTTP 409. `POST /wordcount` runs all three stages in sequence. The status survives API restarts; stage writes are marked complete only after the output is stored. Use the REST API to modify documents (direct edits in Mongo Express bypass invalidation). The single API process serializes pipeline operations; this is a small teaching example, not a transactional or multi-job production pipeline. Large datasets can exceed MongoDB document-size or memory limits in this REST teaching pipeline. Use the separate benchmarks below for performance experiments; the persistent benchmark stores intermediate arrays in bounded chunks.
 
 ### Source code
 
@@ -61,7 +61,9 @@ This lab maintains one current pipeline, not a history of jobs. A new input docu
 | [`app/pipeline.py`](app/pipeline.py) | Persistent Map, Shuffle and Reduce stages; input invalidation and status |
 | [`tests/test_pipeline.py`](tests/test_pipeline.py) | Stage dependencies, persistence contract, invalidation and combiner tests using an in-memory collection double |
 | [`app/demo.py`](app/demo.py) | HTTP client, sample documents and result verification |
-| [`app/local.py`](app/local.py) | Sequential and multicore execution, synthetic dataset generator and benchmark |
+| [`app/local.py`](app/local.py) | Sequential and multicore execution in memory, synthetic dataset generator and shared benchmark reporting |
+| [`app/persistent.py`](app/persistent.py) | Local sequential and multicore benchmark with persisted input, Map, Shuffle and Reduce outputs |
+| [`tests/test_persistent.py`](tests/test_persistent.py) | Persistent benchmark equivalence, chunking, stage reads and failures using a collection double |
 | [`tests/test_local.py`](tests/test_local.py) | Equivalence of sequential and parallel tasks, including combiner and process IDs |
 | [`app/console.py`](app/console.py) | Compact JSON presentation for terminal output |
 | [`tests/test_wordcount.py`](tests/test_wordcount.py) | Tests of the algorithm and demo client |
@@ -310,18 +312,19 @@ make benchmark WORKER_COUNTS=2,4,8 REPEATS=3
 | --- | --- | --- |
 | `DOCUMENTS` | 256 | Number of independent Map tasks |
 | `WORDS` | 50000 | Word occurrences per document |
-| `WORKER_COUNTS` | `2,4` | Parallel pool sizes; sequential execution is always measured first |
+| `WORKER_COUNTS` | `2,4,8` | Parallel pool sizes; sequential execution is always measured first |
 | `REPEATS` | 3 | Measurements per configuration |
 | `SEED` | 42 | Reproducible dataset generation |
 | `COMBINER` | `--combiner` | Use a local combiner in every measured configuration |
 
-For every configuration, the benchmark verifies that all final counts equal the sequential result and that their sum equals the number of input word occurrences. It reports median wall-clock Map, Shuffle, Reduce and total times, speedup, parallel efficiency, and the median numbers of distinct processes that actually executed Map and Reduce tasks (`Map W` and `Reduce W`):
+For every configuration, the benchmark verifies final counts against an independently computed reference for the synthetic dataset, checks the total token count, and verifies that the raw and intermediate pair counts are consistent across runs. It reports median wall-clock Map, Shuffle, Reduce and total times, speedup, parallel efficiency, and the median numbers of distinct processes that actually executed Map and Reduce tasks (`Map W` and `Reduce W`):
 
 ```text
 Workers   Map W Reduce W       Map   Shuffle    Reduce     Total   Speedup  Efficiency
       1     1.0      1.0       ...       ...       ...       ...     1.00x      100.0%
       2     ...      ...       ...       ...       ...       ...       ...         ...
       4     ...      ...       ...       ...       ...       ...       ...         ...
+      8     ...      ...       ...       ...       ...       ...       ...         ...
 PASS: identical results for all runs (256 distinct words).
 ```
 
@@ -342,18 +345,102 @@ Compare both the pair counts and elapsed time. The final Word Count must be iden
 
 The local commands automatically build `tools` and use `docker compose run --rm --no-deps`; MongoDB and FastAPI do not need to be running. Alternatively, with Python 3.12 installed, run `python -m app.local benchmark` directly from the lab directory. The local experiment uses only the Python standard library.
 
+## 8. Benchmark with persistent storage
+
+The second benchmark uses the **same dataset generator, Map and Reduce task functions, optional combiner, process pool, and centralized Shuffle algorithm** as the in-memory benchmark. Unlike the REST walkthrough, it can execute Map and Reduce using multiple local processes. Unlike the in-memory benchmark, each phase must reload the previous phase's data from MongoDB. It does not use HTTP or Kafka.
+
+```mermaid
+flowchart TD
+    D[(documents)] -->|Read| C[Python coordinator]
+    C --> M1[Map worker 1]
+    C --> M2[Map worker N]
+    M1 -->|Pairs| MW[Coordinator: batch writes]
+    M2 -->|Pairs| MW
+    MW --> MP[(mapped)]
+    MP -->|Read| S[Coordinator: Shuffle by key]
+    S --> SH[(shuffled)]
+    SH -->|Read groups| RC[Coordinator: dispatch Reduce]
+    RC --> R1[Reduce worker 1]
+    RC --> R2[Reduce worker N]
+    R1 --> RW[Coordinator: batch writes]
+    R2 --> RW
+    RW --> O[(results)]
+    O -->|Read back| V[Verify final counts]
+```
+
+In both benchmarks, Map and Reduce run in the parent when `Workers=1`, or in a local process pool when `Workers>1`. The parent orchestrates the workflow and is the only MongoDB client. The workers do not independently connect to the database. Keeping Shuffle and storage access centralized makes it possible to observe their overhead and bottleneck effect without introducing a distributed scheduler or broker. MongoDB does not perform MapReduce.
+
+### Run the two experiments
+
+Run these commands from `mapreduce-fundamentals/`. Start with a manageable workload:
+
+```bash
+make benchmark-compare DOCUMENTS=32 WORDS=10000 WORKER_COUNTS=2,4,8 REPEATS=3
+```
+
+For the default 12.8 million tokens with a combiner enabled:
+
+```bash
+make benchmark-compare
+```
+
+`benchmark-compare` runs the in-memory benchmark first and the persistent benchmark second, with identical arguments. To run just the persistent benchmark:
+
+```bash
+make benchmark-persistent
+```
+
+The persistent target builds the existing `tools` image and starts MongoDB and Mongo Express (the API need not be running). Both modes use the parameters in Section 7; the default sequential baseline plus worker pools of 2, 4 and 8 processes are measured independently for each mode. Choose worker counts appropriate for the CPUs allocated to Docker. `COMBINER=--no-combiner` disables the combiner in both modes. Use a smaller dataset without the combiner to limit memory, storage and serialization costs:
+
+```bash
+make benchmark-compare DOCUMENTS=32 WORDS=10000 COMBINER=--no-combiner
+make benchmark-compare DOCUMENTS=32 WORDS=10000 COMBINER=--combiner
+```
+
+### Inspect the actual stored data
+
+Open [Mongo Express](http://localhost:8086) and select **`lab_benchmark`**, not `lab`. This dedicated database is replaced at the beginning of each persistent benchmark invocation; the REST sample data and its stage outputs remain unchanged. After the input is seeded once, only the benchmark stage outputs are replaced before each repetition. Do not run two persistent benchmarks concurrently against the same database or edit its records while it is running.
+
+| Collection | Stored contents |
+| --- | --- |
+| `documents` | Reproducible input text, one record per synthetic document |
+| `mapped` | Effective emitted pairs per document (after combining if enabled), stored in chunks |
+| `shuffled` | Values grouped by word, stored in chunks |
+| `results` | One final count per word, read back for verification |
+| `pipeline` | Worker configuration, combiner setting, raw/effective pair counts, and last completed stage |
+
+The Map and Shuffle arrays are stored in chunks of at most 4,096 pairs or values; insert operations are batched. The raw pair count is recorded, but pre-combiner pairs are not also stored when combining. This matches the intermediate representation used for the in-memory benchmark (unlike the small REST demo, which preserves both representations for inspection). The bounded records avoid approaching MongoDB's [16 MiB BSON document limit](https://www.mongodb.com/docs/v7.0/reference/limits/#bson-documents) for the synthetic vocabulary; input documents are limited to 8 MiB of text and `WORDS` to 900,000. These are size safeguards, not a guarantee of adequate RAM. Shuffle still groups records in memory, and Reduce reconstructs each key's values before summation. This is not an external-memory or distributed MapReduce implementation.
+
+The last repetition's collections remain available after the `tools` container exits. For a small integration experiment with both combiner modes and a real MongoDB server, run `make benchmark-persistent-smoke`. It seeds a separate small benchmark workload and verifies all results; the final combiner-enabled repetition remains in the database.
+
+### Compare the measurements
+
+| Metric | In-memory benchmark | Persistent benchmark |
+| --- | --- | --- |
+| Input loading | Already in memory | Read from MongoDB during Map |
+| Map output | In-memory pairs | Batch writes to `mapped` |
+| Shuffle | Group in-memory pairs | Read `mapped`, group, write `shuffled` |
+| Reduce | In-memory groups | Read `shuffled`, calculate, write `results`, read counts back |
+| Process overhead | Included | Included |
+| Dataset generation, seeding, output cleanup, service startup | Excluded | Excluded |
+
+Both tables report median phase and total wall-clock times, observed process counts, speedup and efficiency. Each mode uses its own one-process baseline. To estimate the effect of stage persistence, compare **absolute total times for the same worker count** across the two tables, rather than comparing their speedups alone. The persistent total includes BSON serialization, database requests, acknowledged writes and the final read, not only physical disk latency. MongoDB and the OS can cache data; these are not cold-cache or forced disk-sync measurements. Both modes also include process startup, IPC and shutdown. Timing differences reflect the full execution paths and may vary across machines, repetitions, CPU quotas and cache state. Do not assume that eight workers are faster than four or that persistence necessarily produces a particular slowdown.
+
+All runs must reproduce the same Word Count and pair counts for a given combiner setting. The default synthetic dataset has 12,800,000 tokens. The benchmark reports the measured values at runtime, not predetermined speedups.
+
 ## Testing and cleanup
 
 ```bash
 make test       # unit tests
 make smoke      # integration check of REST and stored stages, with/without combiner
+make benchmark-persistent-smoke # live database benchmark with both combiner modes
 make logs       # recent container logs
 make down       # stop stack, preserve MongoDB data
 ```
 
 `make smoke` requires the running services and only the sample documents. It checks Map, Shuffle and Reduce through the API and reads their records directly from MongoDB in both combiner modes. It leaves the non-combined pipeline available for inspection.
 
-If the API or Mongo Express is unavailable, inspect `make status` and `make logs`, and retry `make up`. Mongo Express 1.0.2 uses `ME_CONFIG_BASICAUTH: "false"` to disable its login prompt. To recreate the database from scratch, run `make reset` (deletes the project's persistent documents and stage outputs).
+If the API or Mongo Express is unavailable, inspect `make status` and `make logs`, and retry `make up`. Mongo Express 1.0.2 uses `ME_CONFIG_BASICAUTH: "false"` to disable its login prompt. To recreate the database from scratch, run `make reset` (deletes both teaching and benchmark databases in the project volume).
 
 The next lab, [Distributed MapReduce](../distributed-mapreduce/README.md), executes the same programming model using separate worker containers and a task broker.
 

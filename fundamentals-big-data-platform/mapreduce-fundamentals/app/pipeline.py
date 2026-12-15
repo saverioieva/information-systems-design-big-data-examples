@@ -1,6 +1,6 @@
 """Persist each REST MapReduce phase for a small, single-run teaching lab.
 
-The local multiprocessing benchmark deliberately does not use this module.
+Both benchmark modes use separate execution paths; app.persistent uses a separate database.
 """
 from threading import RLock
 
