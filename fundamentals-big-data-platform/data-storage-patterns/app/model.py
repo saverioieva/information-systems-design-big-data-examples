@@ -1,25 +1,42 @@
 """Synthetic FTGO records and shared warehouse transformation."""
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
+from random import Random
 
 CUISINES = ('Italian', 'Japanese', 'Mediterranean')
 SEGMENTS = ('regular', 'premium')
 
 
-def generate(n):
+def generate(n, profile='compact'):
+    """Keep the six-order walkthrough stable; use richer dimensions for OLAP."""
+    if profile not in ('compact', 'olap'):
+        raise ValueError(f'Unknown dataset profile: {profile}')
+    rng = Random(42)
+    first = None
     for i in range(n):
-        yield {
+        if profile == 'olap':
+            # Independent dimensions, deterministic seed and stable dimension attributes.
+            rid = rng.randrange(12)
+            cid = rng.randrange(1000)
+            day = date(2026, 1, 1) + timedelta(days=rng.randrange(90))
+        else:
+            rid, cid = i % 3, i % 10
+            day = date(2026, 1, i % 5 + 1)
+        record = {
             'type': 'order', 'order_id': f'O{i:05}',
-            'restaurant': {'id': f'R{i % 3}', 'name': f'Restaurant {i % 3}',
-                           'cuisine': CUISINES[i % 3]},
-            'customer_id': f'C{i % 10}', 'customer_segment': SEGMENTS[i % 2],
-            'day': f'2026-01-{i % 5 + 1:02}',
+            'restaurant': {'id': f'R{rid}', 'name': f'Restaurant {rid}',
+                           'cuisine': CUISINES[rid % len(CUISINES)]},
+            'customer_id': f'C{cid}', 'customer_segment': SEGMENTS[cid % 2],
+            'day': day.isoformat(),
             'amount_cents': 1000 + 100 * (i % 7),
             'delivery_minutes': 15 + i % 40, 'source': 'FTGO',
         }
+        if i == 0:
+            first = record
+        yield record
     yield {'type': 'order', 'order_id': 'invalid', 'amount_cents': -1}
-    if n:
-        yield next(generate(1))
+    if first is not None:
+        yield first
     yield {'type': 'system_log', 'message': 'kitchen healthy'}
 
 

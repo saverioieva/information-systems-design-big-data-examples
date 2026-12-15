@@ -1,0 +1,8 @@
+"""Local classroom configuration; not for production."""
+import os
+SECRET_KEY = os.environ['SUPERSET_SECRET_KEY']
+SQLALCHEMY_DATABASE_URI = os.environ['SUPERSET_METADATA_URI']
+WTF_CSRF_ENABLED = True
+CACHE_CONFIG = {'CACHE_TYPE': 'SimpleCache', 'CACHE_DEFAULT_TIMEOUT': 60}
+DATA_CACHE_CONFIG = {'CACHE_TYPE': 'SimpleCache', 'CACHE_DEFAULT_TIMEOUT': 60}
+FEATURE_FLAGS = {'GLOBAL_ASYNC_QUERIES': False}

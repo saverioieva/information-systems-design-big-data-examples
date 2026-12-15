@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="710" viewBox="0 0 1080 710" role="img" aria-labelledby="title">
+<title id="title">FTGO Multidimensional Analysis — schematic reference</title>
+<rect width="1080" height="710" rx="12" fill="#f2f5f8"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="24" y="36" font-size="26" fill="#254d73" font-weight="bold" text-anchor="start">FTGO Multidimensional Analysis</text>
+<text x="24" y="59" font-size="14" fill="#566b7d" font-weight="normal" text-anchor="start">warehouse.orders | detailed grain: one row per order | Jan–Mar 2026</text>
+<rect x="24" y="78" width="246" height="32" rx="5" fill="#e8eef4" stroke="#d5dfe8"/>
+<text x="36" y="99" font-size="13" fill="#26394b" font-weight="normal" text-anchor="start">Day: all</text>
+<rect x="286" y="78" width="246" height="32" rx="5" fill="#e8eef4" stroke="#d5dfe8"/>
+<text x="298" y="99" font-size="13" fill="#26394b" font-weight="normal" text-anchor="start">Cuisine: all</text>
+<rect x="548" y="78" width="246" height="32" rx="5" fill="#e8eef4" stroke="#d5dfe8"/>
+<text x="560" y="99" font-size="13" fill="#26394b" font-weight="normal" text-anchor="start">Segment: all</text>
+<rect x="810" y="78" width="246" height="32" rx="5" fill="#e8eef4" stroke="#d5dfe8"/>
+<text x="822" y="99" font-size="13" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant: all</text>
+<rect x="24" y="124" width="508" height="106" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="40" y="149" font-size="15" fill="#566b7d" font-weight="bold" text-anchor="start">Total orders</text>
+<text x="40" y="189" font-size="30" fill="#254d73" font-weight="bold" text-anchor="start">20,000</text>
+<text x="40" y="214" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">COUNT(*)</text>
+<rect x="548" y="124" width="508" height="106" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="564" y="149" font-size="15" fill="#566b7d" font-weight="bold" text-anchor="start">Revenue (cents)</text>
+<text x="564" y="189" font-size="30" fill="#254d73" font-weight="bold" text-anchor="start">25,999,700</text>
+<text x="564" y="214" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">SUM(amount_cents)</text>
+<rect x="24" y="244" width="360" height="198" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="39" y="268" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Revenue by cuisine</text>
+<text x="39" y="289" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Italian</text>
+<text x="368" y="289" font-size="12" fill="#26394b" font-weight="normal" text-anchor="end">8,793,100</text>
+<rect x="39" y="295" width="310.0" height="11" rx="2" fill="#729cc1" stroke="#729cc1"/>
+<text x="39" y="335" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Japanese</text>
+<text x="368" y="335" font-size="12" fill="#26394b" font-weight="normal" text-anchor="end">8,595,700</text>
+<rect x="39" y="341" width="303.04067962379594" height="11" rx="2" fill="#729cc1" stroke="#729cc1"/>
+<text x="39" y="381" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Mediterranean</text>
+<text x="368" y="381" font-size="12" fill="#26394b" font-weight="normal" text-anchor="end">8,610,900</text>
+<rect x="39" y="387" width="303.5765543437468" height="11" rx="2" fill="#729cc1" stroke="#729cc1"/>
+<rect x="400" y="244" width="656" height="196" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="414" y="268" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Revenue pivot: cuisine × segment</text>
+<rect x="410" y="278" width="636" height="28" rx="3" fill="#e8eef4" stroke="#e8eef4"/>
+<text x="420" y="297" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Cuisine</text>
+<text x="600" y="297" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">premium</text>
+<text x="750" y="297" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">regular</text>
+<text x="900" y="297" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Total (¢)</text>
+<rect x="410" y="308" width="636" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="420" y="325" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Italian</text>
+<text x="600" y="325" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,388,000</text>
+<text x="750" y="325" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,405,100</text>
+<text x="900" y="325" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">8,793,100</text>
+<text x="420" y="351" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Japanese</text>
+<text x="600" y="351" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,294,500</text>
+<text x="750" y="351" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,301,200</text>
+<text x="900" y="351" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">8,595,700</text>
+<rect x="410" y="360" width="636" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="420" y="377" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Mediterranean</text>
+<text x="600" y="377" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,182,300</text>
+<text x="750" y="377" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">4,428,600</text>
+<text x="900" y="377" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">8,610,900</text>
+<text x="420" y="403" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Total</text>
+<text x="600" y="403" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">12,864,800</text>
+<text x="750" y="403" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">13,134,900</text>
+<text x="900" y="403" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">25,999,700</text>
+<text x="414" y="430" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">Collapsed cuisine subtotal example; pivot also includes restaurant rows.</text>
+<rect x="24" y="458" width="1032" height="196" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="38" y="482" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Daily sales by restaurant</text>
+<rect x="34" y="492" width="1012" height="28" rx="3" fill="#e8eef4" stroke="#e8eef4"/>
+<text x="44" y="511" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Day</text>
+<text x="224" y="511" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Restaurant</text>
+<text x="499" y="511" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Orders</text>
+<text x="644" y="511" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Revenue (¢)</text>
+<text x="829" y="511" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Mean minutes</text>
+<rect x="34" y="522" width="1012" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="539" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="224" y="539" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 0</text>
+<text x="499" y="539" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">16</text>
+<text x="644" y="539" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">20,100</text>
+<text x="829" y="539" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">39.6</text>
+<text x="44" y="565" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="224" y="565" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 1</text>
+<text x="499" y="565" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">17</text>
+<text x="644" y="565" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">22,800</text>
+<text x="829" y="565" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">38.9</text>
+<rect x="34" y="574" width="1012" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="591" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="224" y="591" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 10</text>
+<text x="499" y="591" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">19</text>
+<text x="644" y="591" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">25,200</text>
+<text x="829" y="591" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">36.6</text>
+<text x="44" y="617" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="224" y="617" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 11</text>
+<text x="499" y="617" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">17</text>
+<text x="644" y="617" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">21,700</text>
+<text x="829" y="617" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">31.5</text>
+<text x="38" y="644" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">1,080 daily groups in the full breakdown; first four shown.</text>
+<text x="24" y="692" font-size="13" fill="#566b7d" font-weight="normal" text-anchor="start">Reference values from the default synthetic snapshot; schematic only, not a Superset screenshot.</text>
+</g>
+</svg>

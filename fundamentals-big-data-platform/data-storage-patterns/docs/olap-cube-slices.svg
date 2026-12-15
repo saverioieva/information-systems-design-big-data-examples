@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="448" viewBox="0 0 960 448" role="img">
+<rect width="960" height="448" rx="12" fill="#ffffff"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="25" y="34" font-size="23" fill="#265780" text-anchor="start" font-weight="bold">FTGO revenue cube — logical cells</text>
+<text x="25" y="60" font-size="16" fill="#536879" text-anchor="start" font-weight="normal">Three dimensions: day × cuisine × customer segment. Measure: revenue in cents.</text>
+<rect x="25" y="82" width="445" height="302" rx="5" fill="#f8fafc" stroke="#b3c5d6"/>
+<text x="247" y="112" font-size="19" fill="#265780" text-anchor="middle" font-weight="bold">Segment = regular</text>
+<text x="40" y="145" font-size="13" fill="#536879" text-anchor="start" font-weight="normal">Cuisine ↓ / Day →</text>
+<text x="199.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 1</text>
+<text x="254.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 2</text>
+<text x="309.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 3</text>
+<text x="364.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 4</text>
+<text x="419.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 5</text>
+<text x="38" y="194" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Italian</text>
+<rect x="172" y="167" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="198.0" y="193" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1000</text>
+<rect x="227" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="253.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="282" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="308.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="337" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="363.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="392" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="418.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<text x="38" y="239" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Japanese</text>
+<rect x="172" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="198.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="227" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="253.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="282" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="308.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="337" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="363.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="392" y="212" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="418.0" y="238" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1400</text>
+<text x="38" y="284" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Mediterranean</text>
+<rect x="172" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="198.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="227" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="253.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="282" y="257" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="308.0" y="283" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1200</text>
+<rect x="337" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="363.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="392" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="418.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<text x="41" y="333" font-size="15" fill="#536879" text-anchor="start" font-weight="normal">Slice total</text>
+<text x="446" y="333" font-size="18" fill="#265780" text-anchor="end" font-weight="bold">3,600 cents</text>
+<text x="41" y="360" font-size="12" fill="#536879" text-anchor="start" font-weight="normal">One cell = one observed dimension combination.</text>
+<rect x="495" y="82" width="445" height="302" rx="5" fill="#f8fafc" stroke="#b3c5d6"/>
+<text x="717" y="112" font-size="19" fill="#265780" text-anchor="middle" font-weight="bold">Segment = premium</text>
+<text x="510" y="145" font-size="13" fill="#536879" text-anchor="start" font-weight="normal">Cuisine ↓ / Day →</text>
+<text x="669.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 1</text>
+<text x="724.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 2</text>
+<text x="779.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 3</text>
+<text x="834.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 4</text>
+<text x="889.5" y="158" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Jan 5</text>
+<text x="508" y="194" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Italian</text>
+<rect x="642" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="668.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="697" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="723.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="752" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="778.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="807" y="167" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="833.0" y="193" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1300</text>
+<rect x="862" y="167" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="888.0" y="193" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<text x="508" y="239" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Japanese</text>
+<rect x="642" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="668.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="697" y="212" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="723.0" y="238" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1100</text>
+<rect x="752" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="778.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="807" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="833.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="862" y="212" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="888.0" y="238" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<text x="508" y="284" font-size="14" fill="#203449" text-anchor="start" font-weight="normal">Mediterranean</text>
+<rect x="642" y="257" width="52" height="42" rx="3" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="668.0" y="283" font-size="14" fill="#203449" text-anchor="middle" font-weight="bold">1500</text>
+<rect x="697" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="723.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="752" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="778.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="807" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="833.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<rect x="862" y="257" width="52" height="42" rx="3" fill="#f0f3f6" stroke="#b3c5d6"/>
+<text x="888.0" y="283" font-size="14" fill="#536879" text-anchor="middle" font-weight="normal">—</text>
+<text x="511" y="333" font-size="15" fill="#536879" text-anchor="start" font-weight="normal">Slice total</text>
+<text x="916" y="333" font-size="18" fill="#265780" text-anchor="end" font-weight="bold">3,900 cents</text>
+<text x="511" y="360" font-size="12" fill="#536879" text-anchor="start" font-weight="normal">One cell = one observed dimension combination.</text>
+<text x="25" y="411" font-size="14" fill="#536879" text-anchor="start" font-weight="normal">— = no matching order (not a stored zero-valued fact).</text>
+<text x="935" y="411" font-size="19" fill="#265780" text-anchor="end" font-weight="bold">Grand total: 7,500 cents</text>
+</g>
+</svg>

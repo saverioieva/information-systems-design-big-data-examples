@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter, sleep
 
-from app import lake
+from app import lake, olap, star_access
 from app.console import format_table
 from app.model import COLUMNS, generate, star_schema, transform
 
@@ -195,18 +195,23 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     for action in ('ready', 'ingest', 'list-raw', 'inspect-raw', 'etl', 'rebuild',
                    'quality-report', 'query-warehouse', 'query-dimensions', 'query-marts',
-                   'analysis', 'compare', 'layout', 'smoke'):
+                   'analysis', 'compare', 'layout', 'smoke', 'olap-compare',
+                   'star-access-compare', 'star-access-explain',
+                   *('olap-' + op for op in olap.OPERATIONS)):
         sub.add_parser(action)
     for action, default in [('generate', 100), ('verify', 6), ('benchmark', 5)]:
-        sub.add_parser(action).add_argument('number', type=int, nargs='?', default=default)
+        command = sub.add_parser(action)
+        command.add_argument('number', type=int, nargs='?', default=default)
+        if action == 'generate':
+            command.add_argument('--profile', choices=('compact', 'olap'), default='compact')
     args = parser.parse_args()
     a = args.action
     if a == 'generate':
         n = args.number
         if not 1 <= n <= 100000:
             parser.error('COUNT must be between 1 and 100000')
-        STAGED.write_text(''.join(json.dumps(r) + '\n' for r in generate(n)), encoding='utf-8')
-        print(f'Staged {n} orders + 3 test records')
+        STAGED.write_text(''.join(json.dumps(r) + '\n' for r in generate(n, args.profile)), encoding='utf-8')
+        print(f'Staged {n} orders + 3 test records (profile: {args.profile})')
     elif a == 'ready':
         ready()
     elif a == 'ingest':
@@ -235,6 +240,19 @@ def main():
         show_both(QUERIES['analysis'], 'Monthly revenue by cuisine')
     elif a == 'compare':
         compare()
+    elif a == 'star-access-compare':
+        star_access.compare(query, canonical, format_table)
+    elif a == 'star-access-explain':
+        star_access.explain(query)
+    elif a.startswith('olap-'):
+        operations = olap.OPERATIONS if a == 'olap-compare' else (a[5:],)
+        for operation in operations:
+            result = olap.run(operation, query, canonical, format_table, display=a != 'olap-compare')
+            if operation == 'cube':
+                totals = query('PostgreSQL', 'SELECT count(*), sum(amount_cents) FROM warehouse.fact_orders')[1][0]
+                if not totals[0]:
+                    raise ValueError('Load a non-empty snapshot before running the cube')
+                olap.verify_cube(result, *totals)
     elif a == 'layout':
         layout()
     elif a == 'benchmark':

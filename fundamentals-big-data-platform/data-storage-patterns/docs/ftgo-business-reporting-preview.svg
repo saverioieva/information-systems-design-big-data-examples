@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="710" viewBox="0 0 1080 710" role="img" aria-labelledby="title">
+<title id="title">FTGO Business Reporting — schematic reference</title>
+<rect width="1080" height="710" rx="12" fill="#f2f5f8"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="24" y="36" font-size="26" fill="#254d73" font-weight="bold" text-anchor="start">FTGO Business Reporting</text>
+<text x="24" y="59" font-size="14" fill="#566b7d" font-weight="normal" text-anchor="start">marts.sales + marts.delivery | reporting at predefined grains | Jan–Mar 2026</text>
+<rect x="24" y="78" width="420" height="32" rx="5" fill="#e8eef4" stroke="#d5dfe8"/>
+<text x="36" y="99" font-size="13" fill="#26394b" font-weight="normal" text-anchor="start">Day: all (Sales only)</text>
+<rect x="24" y="124" width="333" height="106" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="40" y="149" font-size="15" fill="#566b7d" font-weight="bold" text-anchor="start">Sales orders</text>
+<text x="40" y="189" font-size="30" fill="#254d73" font-weight="bold" text-anchor="start">20,000</text>
+<text x="40" y="214" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">SUM(orders) from marts.sales</text>
+<rect x="373" y="124" width="334" height="106" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="389" y="149" font-size="15" fill="#566b7d" font-weight="bold" text-anchor="start">Sales revenue (cents)</text>
+<text x="389" y="189" font-size="30" fill="#254d73" font-weight="bold" text-anchor="start">25,999,700</text>
+<text x="389" y="214" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">SUM(revenue_cents) from marts.sales</text>
+<rect x="723" y="124" width="333" height="106" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="739" y="149" font-size="15" fill="#566b7d" font-weight="bold" text-anchor="start">Deliveries</text>
+<text x="739" y="189" font-size="30" fill="#254d73" font-weight="bold" text-anchor="start">20,000</text>
+<text x="739" y="214" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">SUM(deliveries) from marts.delivery</text>
+<rect x="24" y="246" width="574" height="300" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="38" y="270" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Sales mart — daily restaurant sales</text>
+<rect x="34" y="280" width="554" height="28" rx="3" fill="#e8eef4" stroke="#e8eef4"/>
+<text x="44" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Day</text>
+<text x="156" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Restaurant</text>
+<text x="366" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Orders</text>
+<text x="456" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Revenue (¢)</text>
+<rect x="34" y="310" width="554" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 0</text>
+<text x="366" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">16</text>
+<text x="456" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">20,100</text>
+<text x="44" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 1</text>
+<text x="366" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">17</text>
+<text x="456" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">22,800</text>
+<rect x="34" y="362" width="554" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 10</text>
+<text x="366" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">19</text>
+<text x="456" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">25,200</text>
+<text x="44" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 11</text>
+<text x="366" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">17</text>
+<text x="456" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">21,700</text>
+<rect x="34" y="414" width="554" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 2</text>
+<text x="366" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">16</text>
+<text x="456" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">21,600</text>
+<text x="44" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 3</text>
+<text x="366" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">19</text>
+<text x="456" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">25,000</text>
+<rect x="34" y="466" width="554" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="44" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 4</text>
+<text x="366" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">20</text>
+<text x="456" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">26,300</text>
+<text x="44" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">2026-01-01</text>
+<text x="156" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 5</text>
+<text x="366" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">15</text>
+<text x="456" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">20,700</text>
+<text x="38" y="536" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">1,080 groups; first eight shown.</text>
+<rect x="614" y="246" width="442" height="300" rx="8" fill="#ffffff" stroke="#d5dfe8"/>
+<text x="628" y="270" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Delivery mart — mean minutes</text>
+<rect x="624" y="280" width="422" height="28" rx="3" fill="#e8eef4" stroke="#e8eef4"/>
+<text x="634" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Restaurant</text>
+<text x="838" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Deliveries</text>
+<text x="942" y="299" font-size="12" fill="#254d73" font-weight="bold" text-anchor="start">Mean min</text>
+<rect x="624" y="310" width="422" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="634" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 0</text>
+<text x="838" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1635</text>
+<text x="942" y="327" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.72</text>
+<text x="634" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 1</text>
+<text x="838" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1666</text>
+<text x="942" y="353" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.74</text>
+<rect x="624" y="362" width="422" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="634" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 10</text>
+<text x="838" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1662</text>
+<text x="942" y="379" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.69</text>
+<text x="634" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 11</text>
+<text x="838" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1664</text>
+<text x="942" y="405" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.44</text>
+<rect x="624" y="414" width="422" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="634" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 2</text>
+<text x="838" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1710</text>
+<text x="942" y="431" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.08</text>
+<text x="634" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 3</text>
+<text x="838" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1679</text>
+<text x="942" y="457" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.55</text>
+<rect x="624" y="466" width="422" height="25" rx="0" fill="#f7f9fb" stroke="#f7f9fb"/>
+<text x="634" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 4</text>
+<text x="838" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1620</text>
+<text x="942" y="483" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.48</text>
+<text x="634" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">Restaurant 5</text>
+<text x="838" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">1641</text>
+<text x="942" y="509" font-size="12" fill="#26394b" font-weight="normal" text-anchor="start">34.64</text>
+<text x="628" y="536" font-size="12" fill="#566b7d" font-weight="normal" text-anchor="start">12 restaurants; first eight shown.</text>
+<rect x="24" y="568" width="1032" height="90" rx="6" fill="#e7edf4" stroke="#d5dfe8"/>
+<text x="40" y="594" font-size="16" fill="#254d73" font-weight="bold" text-anchor="start">Different grains, different filter scope</text>
+<text x="40" y="620" font-size="14" fill="#26394b" font-weight="normal" text-anchor="start">The day filter applies only to Sales. Delivery is a full-snapshot view with no day column.</text>
+<text x="40" y="641" font-size="14" fill="#26394b" font-weight="normal" text-anchor="start">Mean delivery time is shown as stored in each restaurant row, never averaged again.</text>
+<text x="24" y="692" font-size="13" fill="#566b7d" font-weight="normal" text-anchor="start">Reference values from the default synthetic snapshot; schematic only, not a Superset screenshot.</text>
+</g>
+</svg>

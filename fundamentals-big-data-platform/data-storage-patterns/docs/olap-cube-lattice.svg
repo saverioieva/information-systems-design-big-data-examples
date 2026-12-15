@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="408" viewBox="0 0 960 408" role="img">
+<rect width="960" height="408" rx="12" fill="#ffffff"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="25" y="35" font-size="23" fill="#265780" text-anchor="start" font-weight="bold">CUBE(day, cuisine, segment) — aggregation lattice</text>
+<text x="25" y="61" font-size="15" fill="#536879" text-anchor="start" font-weight="normal">Each edge removes one grouping attribute. Mask bits: day = 4, cuisine = 2, segment = 1.</text>
+<path d="M480 126.5 L164 156.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M480 126.5 L480 156.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M480 126.5 L796 156.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M164 209.5 L164 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M164 209.5 L480 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M480 209.5 L164 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M480 209.5 L796 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M796 209.5 L480 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M796 209.5 L796 239.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M164 292.5 L480 322.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M480 292.5 L480 322.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<path d="M796 292.5 L480 322.5" fill="none" stroke="#9eafbf" stroke-width="2"/>
+<rect x="355.0" y="73.5" width="250" height="53" rx="5" fill="#e8f1fb" stroke="#b3c5d6"/>
+<text x="480" y="98" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Day · Cuisine · Segment</text>
+<text x="480" y="117" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 0 (000)</text>
+<rect x="39.0" y="156.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="164" y="181" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Day · Cuisine</text>
+<text x="164" y="200" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 1 (001)</text>
+<rect x="355.0" y="156.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="480" y="181" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Day · Segment</text>
+<text x="480" y="200" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 2 (010)</text>
+<rect x="671.0" y="156.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="796" y="181" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Cuisine · Segment</text>
+<text x="796" y="200" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 4 (100)</text>
+<rect x="39.0" y="239.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="164" y="264" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Day</text>
+<text x="164" y="283" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 3 (011)</text>
+<rect x="355.0" y="239.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="480" y="264" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Cuisine</text>
+<text x="480" y="283" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 5 (101)</text>
+<rect x="671.0" y="239.5" width="250" height="53" rx="5" fill="#e2f1e7" stroke="#b3c5d6"/>
+<text x="796" y="264" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Segment</text>
+<text x="796" y="283" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 6 (110)</text>
+<rect x="355.0" y="322.5" width="250" height="53" rx="5" fill="#fff0cc" stroke="#b3c5d6"/>
+<text x="480" y="347" font-size="16" fill="#203449" text-anchor="middle" font-weight="bold">Grand total</text>
+<text x="480" y="366" font-size="13" fill="#536879" text-anchor="middle" font-weight="normal">Mask 7 (111)</text>
+<text x="25" y="396" font-size="14" fill="#536879" text-anchor="start" font-weight="normal">8 grouping sets, not 8 rows. Each set may contain multiple groups.</text>
+</g>
+</svg>

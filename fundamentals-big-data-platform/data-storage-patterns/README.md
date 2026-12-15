@@ -11,6 +11,7 @@ Standalone lab for [Chapter 7 — Big Data Platforms: Fundamentals and Architect
 - Design a star schema: grain, facts, measures, dimensions, keys and joins.
 - Distinguish logical dimensional modeling from physical row-oriented and column-oriented storage.
 - Compare analytical query results, storage statistics and query latency on the two engines.
+- Explore native SQL OLAP (slice, dice, roll-up, drill-down, pivot and cube); compare explicit star joins with an ordinary view and optionally visualize the warehouse in Superset.
 
 ## Architecture
 
@@ -154,7 +155,7 @@ Solid arrows represent the ETL mapping; dashed arrows represent logical fact-to-
 
 The SQL definitions are in [`sql/init.sql`](sql/init.sql) (PostgreSQL) and [`sql/clickhouse.sql`](sql/clickhouse.sql) (ClickHouse). In PostgreSQL, `warehouse` and `marts` are schemas in database `analytics`; in ClickHouse they are databases. PostgreSQL uses row-oriented heap tables and enforces PK, FK, NOT NULL and the nonnegative measure checks in the DDL. ClickHouse uses column-oriented MergeTree tables with non-Nullable columns and typed values. Its fact table is sorted by `(day, restaurant_id, order_id)`; dimensions are sorted by their natural keys. ClickHouse `ORDER BY` is not a uniqueness constraint and does not enforce foreign keys. The diagram expresses **logical** keys and relationships; the shared ETL is responsible for uniqueness and dimension consistency for both targets.
 
-The separate `warehouse.quality` table records the number of accepted, duplicate, invalid and non-order records. The convenience view `warehouse.orders` joins facts with restaurant and customer descriptions; it is not an additional fact table.
+The separate `warehouse.quality` table records the number of accepted, duplicate, invalid and non-order records. The convenience view `warehouse.orders` joins the fact table to all three dimensions, exposing calendar, restaurant and customer attributes at the original order grain; it is not an additional fact table.
 
 ### Data Marts: business-oriented view schemas
 
@@ -357,7 +358,7 @@ SELECT * FROM warehouse.dim_restaurant ORDER BY restaurant_id;
 SELECT * FROM warehouse.orders ORDER BY order_id;
 ```
 
-The third query joins facts to the restaurant and customer dimensions through a convenience view. The following explicit star-schema query joins two dimensions and groups by their descriptive attributes:
+The third query exposes facts and all three dimensions through a convenience view. The following explicit star-schema query joins two dimensions and groups by their descriptive attributes:
 
 ```sql
 SELECT d.year AS year, d.month AS month, r.cuisine AS cuisine,
@@ -439,7 +440,7 @@ make test
 make smoke
 ```
 
-Rebuilding replaces both curated snapshots rather than appending duplicates. `make test` executes pure Python and mocked-interface unit tests; `make smoke` requires the running services, replaces the current snapshots with 100 orders and verifies real S3, both warehouses and marts. The smoke check compares all dimension/fact rows, all view results and the expected counts and revenue.
+Rebuilding replaces both curated snapshots rather than appending duplicates. `make test` executes pure Python and mocked-interface unit tests; `make smoke` requires the running services, replaces the current snapshots with 100 orders and verifies real S3, both warehouses and marts. The smoke check compares all dimension/fact rows, all view results and the expected counts and revenue, then runs the six native OLAP comparisons. Superset remains optional.
 
 ```bash
 make down   # retain all current volumes
@@ -449,6 +450,291 @@ make reset  # delete this lab's current volumes; destructive
 ### Upgrading from the earlier file-based lab
 
 The new version uses new volumes for the staging area and PostgreSQL star schema, plus separate S3 and ClickHouse volumes. Old `raw_data` and `pg_data` volumes are not migrated or automatically deleted; regenerate the synthetic data with `make demo`. If you want to delete previous disposable volumes, run the **old version's** `make reset` before replacing the folder. Do not remove the shared infrastructure volumes. The lab directory, existing Makefile targets and slide link are unchanged (in particular the `#quick-demo-10-minutes` anchor).
+
+## 8. OLAP and multidimensional analysis (10–15 minutes)
+
+**OLAP (Online Analytical Processing)** explores measures across business dimensions. The warehouse already has the required facts and dimensions: order count (`COUNT(*)`), revenue (`SUM(amount_cents)`) and delivery duration; time (`dim_date`), restaurant/cuisine (`dim_restaurant`) and customer segment (`dim_customer`). A **logical cube** organizes a measure by combinations of dimension values. It is not necessarily a separate stored object.
+
+For the live OLAP and BI demonstration, load the larger deterministic profile. Run after `make up` (or after the introductory `make demo`):
+
+```bash
+make olap-prepare                       # 20,000 accepted orders by default
+# Optional: make olap-prepare OLAP_COUNT=100000
+```
+
+This target generates, ingests, loads and verifies the same snapshot in both warehouses, replacing the previous raw object and curated tables. The `olap` profile uses a fixed random seed (42) to distribute orders across 90 dates (January–March 2026), 12 restaurants (four per cuisine), 1,000 customers and two customer segments. The default snapshot contains 20,003 raw records, 20,000 accepted orders, one invalid order, one duplicate and one non-order record. These figures are reference values computed by the Python generator/ETL, not measured database results. The compact six-order example below remains unchanged for illustrating individual cells.
+
+### 8.1 Logical cube and basic OLAP operations
+
+![Logical FTGO cube represented as two customer-segment slices](docs/olap-cube-slices.svg)
+
+*Figure: actual values computed from the six-order generator. Each 2D panel fixes the customer segment. Cuisine and day form the remaining axes. Blank cells have no matching fact. The two slices contain 3,600 and 3,900 cents, respectively; the grand total is 7,500 cents.*
+
+| Operation | FTGO example | Native SQL |
+|---|---|---|
+| Slice | Fix the premium segment; inspect revenue by day and cuisine | `WHERE segment = 'premium'` |
+| Dice | Restrict days, cuisines and segments to selected sets | Several `WHERE ... IN (...)` filters |
+| Roll-up | Restaurant-level revenue → cuisine subtotal → grand total | `GROUP BY ROLLUP (cuisine, restaurant_id)` |
+| Drill-down | From cuisine/restaurant totals to their daily breakdown | Add `day` to `GROUP BY` |
+| Pivot | Show regular and premium revenue as columns, cuisine as rows | Conditional aggregation (`SUM(CASE ... END)`) |
+| Cube | Compute every subset of day, cuisine and segment | `GROUP BY CUBE (day, cuisine, segment)` |
+
+```bash
+make olap-slice
+make olap-dice
+make olap-rollup
+make olap-drilldown
+make olap-pivot
+make olap-cube
+make olap-compare
+```
+
+Each target executes its SQL on PostgreSQL **and** ClickHouse and compares the complete result as an unordered multiset (including subtotal keys normalized using `GROUPING()`). `olap-compare` runs all six checks without printing the result tables. Use [the SQL files](sql/olap/) to inspect or execute the queries in Adminer or the ClickHouse SQL console. The live OLAP profile has four restaurants per cuisine, so roll-up produces genuinely coarser cuisine totals; drill-down adds day-level detail. Terminal output shows a sample of at most 40 rows (first 35 and last 5) for large results, but the comparison checks every row. The complete result is available by executing the corresponding SQL file.
+
+### 8.2 SQL CUBE and ROLLUP
+
+The [cube query](sql/olap/cube.sql) first joins the fact table with the three dimensions to obtain `day`, `cuisine`, `segment` and `amount_cents`. The aggregation is native SQL on both DBMSs:
+
+```sql
+SELECT day, cuisine, segment,
+       GROUPING(day, cuisine, segment) AS grouping_mask,
+       COUNT(*) AS orders,
+       SUM(amount_cents) AS revenue_cents
+FROM order_rows  -- CTE defined in the complete query
+GROUP BY CUBE (day, cuisine, segment);
+```
+
+![The eight grouping sets and their aggregation relationships](docs/olap-cube-lattice.svg)
+
+`CUBE` creates all 2^3 = 8 grouping sets, including the empty set `()` (grand total); each set can produce multiple rows. `ROLLUP` creates only the ordered prefixes of its arguments (plus the grand total). The [roll-up query](sql/olap/rollup.sql) uses two attributes and therefore has three grouping sets.
+
+| Mask | Grouping set | Interpretation |
+|---:|---|---|
+| 0 | day, cuisine, segment | Detailed cube cells |
+| 1 | day, cuisine | All segments |
+| 2 | day, segment | All cuisines |
+| 3 | day | Daily totals |
+| 4 | cuisine, segment | All days |
+| 5 | cuisine | Cuisine totals |
+| 6 | segment | Segment totals |
+| 7 | () | Grand total |
+
+`GROUPING()` sets a bit when its attribute is omitted from a grouping set (rightmost argument is the least significant bit). PostgreSQL represents omitted keys as `NULL`; ClickHouse is explicitly run with `SETTINGS group_by_use_nulls = 0` for `CUBE` and `ROLLUP`, which preserves its native default values (e.g., an empty string). The Python comparison uses the `GROUPING()` mask to replace **only omitted keys** with `NULL` before displaying and comparing rows. Real dimension values are never inferred from default values. This query-level setting avoids version-specific interactions between `GROUPING()` and `group_by_use_nulls = 1` (see [ClickHouse issue #77545](https://github.com/ClickHouse/ClickHouse/issues/77545)). When running the SQL manually in ClickHouse, inspect the mask rather than assuming an empty string is a subtotal.
+
+For the six-order illustration, the Python reference calculation predicts 35 result rows, including six detail groups, and the grand-total row `(NULL, NULL, NULL, 7, 6, 7500)`. The default live 20,000-order profile instead has 1,092 result rows: 540 detailed cells, 270 day/cuisine groups, 180 day/segment groups, 90 day totals, 6 cuisine/segment groups, 3 cuisine totals, 2 segment totals and 1 grand total. Its expected grand-total row is `(NULL, NULL, NULL, 7, 20000, 25999700)`. `make olap-cube` verifies all eight masks, checks each level's count and revenue against the fact table, and compares both engines. **Never sum the entire cube output**: each fact contributes to every grouping set. Select one mask before aggregating cube rows. Revenue and order count are additive; an average delivery time must be recomputed from sums and counts rather than averaging averages.
+
+This is **ROLAP**: relational/SQL aggregation over a star schema, computed on demand. No persistent multidimensional MOLAP cube is created by `GROUP BY CUBE`. Precomputed summaries are a separate design choice (e.g., materialized views), not a requirement for OLAP.
+
+## 9. Optional Business Intelligence — Apache Superset
+
+Superset is the visualization and exploration layer, not a separate OLAP execution engine. It sends SQL queries to PostgreSQL and renders the results. ClickHouse remains available for the same native OLAP SQL experiments in Section 8; it is not connected to Superset in this lab.
+
+The two dashboards deliberately use **different data grains**. The first uses the detailed warehouse view, while the second uses the two logically aggregated data marts. All three are non-materialized SQL views over the same star schema.
+
+```mermaid
+flowchart LR
+    L[FTGO raw JSONL in S3] --> E[Python ETL]
+    E --> P[PostgreSQL star schema]
+    E --> C[ClickHouse star schema]
+    P --> W[warehouse.orders: order grain]
+    P --> S[marts.sales: day and restaurant]
+    P --> D[marts.delivery: restaurant]
+    C --> O[Native OLAP SQL]
+    P --> O
+    P -->|Explicit joins, read-only| Q[Superset: SQL Lab]
+    W -->|Equivalent view queries| Q
+    W -->|Read-only SQL| A[Superset: Multidimensional Analysis]
+    S -->|Read-only SQL| B[Superset: Business Reporting]
+    D -->|Read-only SQL| B
+    M[(Separate Superset metadata DB)] --- A
+    M --- B
+```
+
+The metadata database stores dashboard/chart configuration, saved queries and users, not a copy of the FTGO facts. The `bi_reader` PostgreSQL account can select from the three views and the four physical star-schema tables, with no write privileges on those relations. This is a deliberate classroom read-only grant for direct SQL Lab exercises; production BI roles may be restricted to approved views. The ETL quality table is not granted to this account.
+
+### 9.1 Launch the prepared dashboards
+
+From this lab directory, run the following for the default 20,000-order snapshot:
+
+```bash
+make up
+make olap-prepare
+make olap-compare
+make superset-up
+make superset-smoke
+```
+
+If the warehouse is already populated, skip preparation. `olap-prepare` replaces the current lake object and both warehouse snapshots. Superset does not start during the normal `make up` or `make demo` path.
+
+Sign in with **admin / admin** (local classroom account only):
+
+| Dashboard | Link | Registered datasets |
+|---|---|---|
+| FTGO Multidimensional Analysis | [Open](http://localhost:8089/superset/dashboard/ftgo-analytics/) | `warehouse.orders` |
+| FTGO Business Reporting | [Open](http://localhost:8089/superset/dashboard/ftgo-business-reporting/) | `marts.sales`, `marts.delivery` |
+
+The existing `apache/superset:6.0.0-dev` image, separate PostgreSQL metadata service and `bi` Compose profile are retained. Initialization upgrades the metadata database, creates the administrator if absent, imports [the prepared dashboard bundle](superset/ftgo-dashboard.zip), registers six saved queries, and starts the web server. The bundle is generated by [build_dashboard.py](superset/build_dashboard.py). Stable UUIDs preserve the original dashboard URL and four existing charts; reimport updates the provided dashboard definition, so export any custom classroom edits before re-running initialization. No Superset example datasets are loaded.
+
+### 9.2 FTGO Multidimensional Analysis — warehouse exploration
+
+`warehouse.orders` exposes a denormalized view of the existing star schema, with one row per accepted order. Date (`day`, `year`, `month`, `day_of_month`), cuisine, restaurant and customer segment remain available for dynamic aggregation. There is no default time restriction on the synthetic January–March 2026 dates.
+
+| Chart | Definition / expected default snapshot |
+|---|---|
+| Total orders | `COUNT(*)` = 20,000 |
+| Total revenue (cents) | `SUM(amount_cents)` = 25,999,700 |
+| Revenue by cuisine | Donut chart; Italian 8,793,100; Japanese 8,595,700; Mediterranean 8,610,900 cents |
+| Daily sales by restaurant | Table grouped by day and restaurant, with order count, revenue and mean delivery duration; 1,080 groups |
+| Revenue pivot | Cuisine and restaurant on rows, segment on columns; additive revenue measure, subtotals and totals |
+
+![FTGO Multidimensional Analysis schematic](docs/ftgo-dashboard-preview.svg)
+
+*Figure: reference values and simplified layout computed from the default OLAP generator, not a screenshot of a running Superset instance. The actual cuisine chart is a donut; the pivot also displays restaurant-level rows. The live charts query the loaded warehouse.*
+
+Try these steps in class:
+
+1. **Slice:** select `premium` in the Segment dashboard filter and apply it.
+2. **Dice:** additionally select a cuisine and a subset of days, then apply the filters. All five warehouse charts use the detailed dataset.
+3. **Roll-up / drill-down:** inspect cuisine subtotals and restaurant rows in the pivot. In Explore, change the grouping from cuisine to cuisine and restaurant, or add day for a finer breakdown.
+4. **Calendar hierarchy:** in Explore, group by `year`, then `year` and `month`, and then `year`, `month` and `day_of_month` (or `day`). Month alone would mix years in a multi-year dataset. Save a separate chart if you want to keep the supplied dashboard unchanged.
+5. **Pivot:** in Explore, exchange the row and column dimensions of the pivot chart. Use the same additive revenue metric.
+6. Clear the filters. Observe that the grand total is again 25,999,700 cents for the default snapshot.
+
+This pivot is a visual aggregation, not a materialized multidimensional cube and not a replacement for the eight SQL `CUBE` grouping sets. The latter are demonstrated in SQL Lab below.
+
+### 9.3 FTGO Business Reporting — data mart reporting
+
+The predefined mart grain determines which questions can be answered without returning to the warehouse detail.
+
+| Dataset | Grain | Charts and metrics |
+|---|---|---|
+| `marts.sales` | Day × restaurant | Order KPI `SUM(orders)`, revenue KPI `SUM(revenue_cents)`, daily restaurant sales table |
+| `marts.delivery` | Restaurant, full snapshot | Delivery KPI `SUM(deliveries)`, restaurant table with stored `avg_minutes` and `deliveries` |
+
+![FTGO Business Reporting schematic](docs/ftgo-business-reporting-preview.svg)
+
+*Figure: schematic computed from the same 20,000 orders, not a screenshot. Both previews can be regenerated with `python -m docs.build_dashboard_preview` from this lab directory.*
+
+- Sales already contains order counts: `COUNT(*)` would count day/restaurant groups, not orders. Sum the stored counts and revenue instead.
+- Delivery already contains a mean per restaurant: show it at that grain, rather than computing an unweighted mean of means. A global delivery mean should be computed from the detailed orders (or from exact sums and counts if available).
+- The Day dashboard filter applies **only to Sales**. The Delivery view has no day column, so its two charts are excluded from that filter and always describe the full snapshot. This is intentional and makes the grain limitation visible.
+- Customer segment and cuisine are not exposed by the marts; use Multidimensional Analysis when those dimensions are needed.
+
+With all filters cleared, the Sales order and revenue totals reconcile with the warehouse KPIs. In this synthetic dataset each accepted order represents a delivery, so total deliveries also equals 20,000.
+
+### 9.4 Direct star schema vs. ordinary view — same model, two access paths
+
+**The star schema is the persisted dimensional model.** SQL OLAP does not require flattening it into a physical table. Superset Explore builds chart queries against a registered dataset (table, database view or virtual SQL dataset). The ordinary view is a convenient reusable query interface: it exposes all the dimensions together so each chart can select grouping columns without restating the joins. SQL Lab can also query the star schema directly.
+
+```mermaid
+flowchart LR
+    F[warehouse.fact_orders] --- D[warehouse.dim_date]
+    F --- R[warehouse.dim_restaurant]
+    F --- C[warehouse.dim_customer]
+    F --> J[Explicit JOIN and GROUP BY]
+    D --> J
+    R --> J
+    C --> J
+    F --> V[warehouse.orders: ordinary view]
+    D --> V
+    R --> V
+    C --> V
+    V --> A[GROUP BY on the view]
+    J --> E[Same analytical result]
+    A --> E
+    V --> B[Superset Explore: charts and pivot]
+```
+
+The definition in [`sql/views.sql`](sql/views.sql) uses inner joins on the three dimension keys and contains **no GROUP BY**. With the validated FTGO snapshot, each fact matches exactly one row in each dimension. The view therefore has one row per order (20,000 by default), not one row per aggregate group.
+
+| View columns | Source |
+|---|---|
+| `order_id`, `restaurant_id`, `customer_id`, `day`, `amount_cents`, `delivery_minutes` | `fact_orders` |
+| `restaurant_name`, `cuisine` | `dim_restaurant` |
+| `segment` | `dim_customer` |
+| `year`, `month`, `day_of_month` | `dim_date` |
+
+The three calendar columns are appended to preserve the original view column order. In contrast, `marts.sales` groups by day and restaurant; `marts.delivery` groups by restaurant. All three are ordinary, non-materialized views. None duplicates the fact data physically. The SQL engine expands a view definition into the query, and the optimizer plans the resulting scans, joins and aggregations. The plan is not required to be textually identical to the explicit-join plan. The order view is **not a data mart, nor a precomputed OLAP cube**.
+
+#### A. Native SQL: explicit joins
+
+[`sql/star_access/direct.sql`](sql/star_access/direct.sql):
+
+```sql
+SELECT d.year AS year, d.month AS month, r.cuisine AS cuisine,
+       c.segment AS segment, COUNT(*) AS orders,
+       SUM(f.amount_cents) AS revenue_cents
+FROM warehouse.fact_orders f
+JOIN warehouse.dim_date d ON f.day = d.day
+JOIN warehouse.dim_restaurant r ON f.restaurant_id = r.restaurant_id
+JOIN warehouse.dim_customer c ON f.customer_id = c.customer_id
+GROUP BY d.year, d.month, r.cuisine, c.segment
+ORDER BY year, month, cuisine, segment;
+```
+
+#### B. Equivalent SQL through the view
+
+[`sql/star_access/view.sql`](sql/star_access/view.sql):
+
+```sql
+SELECT year, month, cuisine, segment, COUNT(*) AS orders,
+       SUM(amount_cents) AS revenue_cents
+FROM warehouse.orders
+GROUP BY year, month, cuisine, segment
+ORDER BY year, month, cuisine, segment;
+```
+
+Both queries use the same dimensions, measures and grouping grain: year × month × cuisine × customer segment. The default 20,000-order snapshot has 18 nonempty groups (3 months × 3 cuisines × 2 segments); total orders = 20,000 and total revenue = 25,999,700 cents. These reference values come from the deterministic generator, not a benchmark.
+
+#### C. Compare results and query plans on both engines
+
+```bash
+make star-access-compare
+make star-access-explain
+```
+
+The first command compares every row, including counts and revenue, for the explicit joins and the view in PostgreSQL and ClickHouse. It checks reconciliation with the original fact table. The second runs `EXPLAIN` for both access paths on each engine. Inspect table scans, joins and grouping/aggregation; the view may disappear as a named relation in the plan because the optimizer sees the underlying query. PostgreSQL and ClickHouse use different operators and cost models, and may choose different plans. Plain `EXPLAIN` does not measure runtime; it is not a speedup benchmark. The existing `make benchmark` remains a separate experiment.
+
+For an existing installation, `make up` now reapplies the shared view definitions in both engines before building the tools image. This updates the view without truncating the tables. `make refresh-views` applies only the view definitions when the databases are already running. No volume deletion is required. Re-run `make superset-up` to grant the read-only access and import the updated calendar fields; export custom BI edits before reimporting.
+
+#### D. Repeat in Superset SQL Lab
+
+Open SQL Lab / Saved Queries as the classroom admin and select the **FTGO PostgreSQL** connection. Initialization registers the following six queries:
+
+| Saved query | Source | Purpose |
+|---|---|---|
+| FTGO Star — direct joins | [direct.sql](sql/star_access/direct.sql) | Monthly analysis via all three dimension joins |
+| FTGO Star — warehouse view | [view.sql](sql/star_access/view.sql) | Same result via the registered dataset |
+| FTGO Star — direct CUBE | [cube.sql](sql/olap/cube.sql) | CUBE over physical fact and dimension tables |
+| FTGO OLAP — CUBE | [cube.sql](superset/queries/cube.sql) | Same eight grouping sets via the view |
+| FTGO Star — direct ROLLUP | [rollup.sql](sql/olap/rollup.sql) | ROLLUP over the physical star schema |
+| FTGO OLAP — ROLLUP | [rollup.sql](superset/queries/rollup.sql) | Same roll-up via the view |
+
+Execute each pair. The native and view queries are equivalent as result sets; row order can differ. The default cube has 1,092 result rows, so set the SQL Lab row limit to at least 2,000. `grouping_mask = 7` identifies the cube grand total; ROLLUP uses masks 0, 1 and 3. Do not sum across grouping masks: each complete grouping set already reconciles to the same grand total.
+
+Then use Explore on `warehouse.orders` to reproduce the first analysis: select `year`, `month`, `cuisine`, and `segment` as dimensions, and the `orders` and `revenue_cents` metrics. Superset generates a query against the view and PostgreSQL evaluates it. The two existing dashboards remain based on their original three registered datasets; the physical tables are accessible in SQL Lab but are not added as four redundant chart datasets.
+
+### 9.5 Verification and cleanup
+
+`make superset-smoke` checks both dashboard definitions, all three datasets, ten charts, five filter configurations, six saved queries, read-only access to the views and dimensional tables, direct/view result equivalence for all three query pairs, calendar column consistency, successful PostgreSQL EXPLAIN, mart reconciliation and PostgreSQL grouping-set totals. It does not replace checking chart rendering and filter interactions in a browser. After `make rebuild`, refresh the charts to see the new data. The lab uses synchronous queries; there is no Redis/Celery dependency.
+
+```bash
+make superset-logs
+make superset-down  # stop only BI; preserve metadata and warehouse volumes
+make down           # stop the whole lab, including optional BI services
+```
+
+The optional BI profile requires additional memory and image download space. Use only localhost and disposable classroom credentials. `make reset` deletes all this lab's volumes, including dashboard metadata. This is not a production deployment.
+
+### OLAP and BI references
+
+- [PostgreSQL 16: GROUPING SETS, CUBE and ROLLUP](https://www.postgresql.org/docs/16/queries-table-expressions.html#QUERIES-GROUPING-SETS)
+- [ClickHouse: GROUP BY, ROLLUP, CUBE](https://clickhouse.com/docs/sql-reference/statements/select/group-by)
+- [ClickHouse: GROUPING](https://clickhouse.com/docs/sql-reference/aggregate-functions/grouping_function)
+- [PostgreSQL 16: CREATE VIEW](https://www.postgresql.org/docs/16/sql-createview.html)
+- [PostgreSQL 16: View rewriting](https://www.postgresql.org/docs/16/rules-views.html)
+- [Apache Superset 6.0: Docker builds](https://superset.apache.org/docs/6.0.0/installation/docker-builds/)
+- [Apache Superset 6.0: Docker Compose](https://superset.apache.org/docs/6.0.0/installation/docker-compose/)
 
 ## References
 
