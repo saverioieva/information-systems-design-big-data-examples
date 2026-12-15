@@ -34,12 +34,11 @@ test:
 	$(MAKE) -C stream-processing-fundamentals test
 	$(MAKE) infra-test
 
-COMPOSE = docker compose -f shared/docker-compose.yml --profile hadoop --profile s3 --profile spark --profile notebook
+COMPOSE = docker compose -f shared/docker-compose.yml --profile hadoop --profile s3 --profile compute --profile notebook
 HADOOP = $(COMPOSE) exec -T namenode
 HDFS = $(HADOOP) /opt/hadoop/bin/hdfs
 PY = $(COMPOSE) exec -T jupyter python
 COUNT ?= 20000
-WORKERS ?= 2
 MAPPERS ?= 4
 POINTS ?= 10000
 NOTEBOOK ?= 01-object-storage.ipynb
@@ -61,12 +60,10 @@ storage-up:
 	$(MAKE) notebook
 	$(PY) -m scripts.s3_tools wait
 compute-up:
-	$(MAKE) notebook
-	$(COMPOSE) up -d --build --scale spark-worker=$(WORKERS) spark-master spark-worker
-	$(PY) -m scripts.wait_spark $(WORKERS)
+	$(COMPOSE) up -d --build compute
 compute-down:
-	$(COMPOSE) stop spark-worker spark-master
-	$(COMPOSE) rm -f spark-worker spark-master
+	$(COMPOSE) stop compute
+	$(COMPOSE) rm -f compute
 seed: notebook
 	$(PY) -m scripts.generate --count $(COUNT)
 seed-hdfs: seed
@@ -79,10 +76,10 @@ seed-hdfs: seed
 seed-s3: seed
 	$(PY) -m scripts.s3_tools seed
 wordcount:
-	$(HADOOP) bash -ec '/opt/hadoop/bin/hdfs dfs -rm -r -f /lab/ch7-wordcount; /opt/hadoop/bin/yarn jar /opt/hadoop/share/hadoop/mapreduce/hadoop-mapreduce-examples-3.4.3.jar wordcount /data/ftgo/documents /lab/ch7-wordcount'
+	$(HADOOP) bash -ec '/opt/hadoop/bin/hdfs dfs -rm -r -f /lab/ch7-wordcount; /opt/hadoop/bin/yarn jar /opt/hadoop/share/hadoop/mapreduce/hadoop-mapreduce-examples-3.5.0.jar wordcount /data/ftgo/documents /lab/ch7-wordcount'
 	$(HDFS) dfs -cat /lab/ch7-wordcount/part-r-00000
 pi:
-	$(HADOOP) /opt/hadoop/bin/yarn jar /opt/hadoop/share/hadoop/mapreduce/hadoop-mapreduce-examples-3.4.3.jar pi $(MAPPERS) $(POINTS)
+	$(HADOOP) /opt/hadoop/bin/yarn jar /opt/hadoop/share/hadoop/mapreduce/hadoop-mapreduce-examples-3.5.0.jar pi $(MAPPERS) $(POINTS)
 yarn-status:
 	$(HADOOP) /opt/hadoop/bin/yarn node -list -all
 	$(HADOOP) /opt/hadoop/bin/yarn application -list -appStates ALL
@@ -97,7 +94,10 @@ recover:
 	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
 	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 run-job:
-	$(PY) -m scripts.compute_job
+	$(COMPOSE) exec -T compute python -m scripts.compute_job
+.PHONY: verify-report
+verify-report:
+	$(PY) -m scripts.compute_job --verify-only
 inspect-storage:
 	$(PY) -m scripts.s3_tools inspect
 run-notebook:
@@ -139,9 +139,10 @@ smoke-all:
 	$(MAKE) storage-up
 	$(MAKE) seed-s3 COUNT=$(COUNT)
 	$(MAKE) smoke-s3
-	$(MAKE) compute-up WORKERS=$(WORKERS)
+	$(MAKE) compute-up
 	$(MAKE) run-job
 	$(MAKE) compute-down
+	$(MAKE) verify-report
 	$(MAKE) inspect-storage
 	$(MAKE) infra-test
 	$(MAKE) down

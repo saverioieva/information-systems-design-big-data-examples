@@ -1,6 +1,6 @@
 # Big Data Platforms: Fundamentals and Architecture
 
-Hands-on examples for Chapter 7 of **Information Systems Design and Big Data**. The seven laboratories connect data processing models and analytical storage patterns to distributed infrastructure. Begin with small Python-based examples, then explore Hadoop, S3-compatible storage, and independent compute clusters using reproducible datasets.
+Hands-on examples for Chapter 7 (A.Y. 2026/27) of **Information Systems Design and Big Data**. The seven laboratories connect data processing models and analytical storage patterns to distributed infrastructure. Begin with small Python-based examples, then explore Hadoop, S3-compatible storage, and independent compute containers using reproducible datasets.
 
 ## Projects
 
@@ -12,7 +12,7 @@ Hands-on examples for Chapter 7 of **Information Systems Design and Big Data**. 
 | [Stream Processing Fundamentals](stream-processing-fundamentals/README.md) | Compare batch and incremental aggregation; explore event time, tumbling, sliding and count windows. | Kafka, Python, PostgreSQL, FastAPI, Kafbat UI |
 | [Hadoop Cluster and YARN](hadoop-yarn-cluster/README.md) | Inspect HDFS blocks and replicas, execute actual MapReduce jobs through YARN, explore resource allocation and worker failures. | Hadoop, HDFS, YARN, JobHistory Server, JupyterLab |
 | [S3-Compatible Object Storage](object-storage-fundamentals/README.md) | Create buckets, manipulate objects, inspect metadata and prefixes, and generate presigned URLs. | SeaweedFS, S3 API, Boto3, JupyterLab |
-| [Decoupled Storage and Compute](decoupled-storage-compute/README.md) | Execute an analytical job on disposable Spark workers and verify that input and output persist in object storage. | Spark Standalone, S3A, SeaweedFS, JupyterLab |
+| [Decoupled Storage and Compute](decoupled-storage-compute/README.md) | Execute an analytical job in a disposable Python container and verify that input and output persist in object storage. | Python, Boto3, SeaweedFS, JupyterLab |
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Hands-on examples for Chapter 7 of **Information Systems Design and Big Data**. 
 - Internet access for the first image pulls and builds.
 - For the infrastructure labs, allow at least 15 GB of disk space and preferably 8–12 GB of Docker RAM. Run one stack at a time. Hadoop containers use `linux/amd64`; ARM hosts may need emulation.
 
-Python, Java, database clients and JupyterLab run inside containers. Services bind to localhost and use demonstration credentials; they are intended for local exercises, not production deployments.
+Python, Hadoop (Java 17) and JupyterLab run inside containers. The notebook environment uses standard Python and Boto3 for capacity planning and S3 experiments. No additional distributed analytics runtime is required for these notebooks; the higher-level analytics APIs are covered in [Chapter 8](../big-data-offline-processing/README.md). Services bind to localhost and use demonstration credentials; they are intended for local exercises, not production deployments.
 
 ## Getting started
 
@@ -37,12 +37,12 @@ All seven projects provide `make demo` for an introductory scenario. In MapReduc
 
 ## Infrastructure and shared datasets
 
-The first four projects have independent Compose stacks. The three infrastructure projects share the [shared infrastructure](shared/README.md), located under `shared/`. It contains the Compose file, Hadoop configuration, runtime image, utility scripts, notebooks, generated datasets and infrastructure tests. The chapter Makefile and each lab Makefile remain the entry points; run the documented commands from the same directories as before. They use Compose profiles (`hadoop`, `s3`, `spark`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
+The first four projects have independent Compose stacks. The three infrastructure projects share the [shared infrastructure](shared/README.md), located under `shared/`. It contains the Compose file, Hadoop configuration, runtime image, utility scripts, notebooks, generated datasets and infrastructure tests. The chapter Makefile and each lab Makefile remain the entry points; run the documented commands from the same directories as before. They use Compose profiles (`hadoop`, `s3`, `compute`, `notebook`) to start only the required services. This allows object data to persist while compute is stopped and recreated.
 
 The shared generator creates synthetic FTGO orders in four CSV files, restaurant metadata, a Word Count document, logs and a JSON manifest with exact order counts and delivered revenue. Currency values are integer cents. The default generation uses 20,000 orders and seed 42. The manifest is the reference for validating the analytical report. The terminal generator output shows the same manifest in compact JSON, including daily counts.
 
-The shared infrastructure uses Compose project `bigdata-course`. Other course examples using that same project and volumes must not run simultaneously. Stop the shared stack with chapter-level `make down` before switching to them. Named volumes retain data across shutdowns; `make reset` at chapter level deletes the shared HDFS and S3 volumes. It does not reset the four independent projects.
+The shared infrastructure uses Compose project `bigdata-course`. Other course examples using that same project and volumes must not run simultaneously. Stop the shared stack with chapter-level `make down` before switching to them. Hadoop servers use the official `apache/hadoop:3.5.0` image. The HDFS volume names have a `_35` suffix to initialize a fresh cluster without silently upgrading previous HDFS volumes; the S3 volume is unchanged. Before replacing the old directory, stop its stack using its original Makefile. Regenerate the synthetic HDFS dataset after updating. Named volumes retain data across shutdowns; `make reset` at chapter level deletes the shared HDFS and S3 volumes. It does not reset the four independent projects.
 
 ## Testing
 
-From the chapter directory, `make test` executes the pure Python unit tests for the four introductory projects and the shared data-generation/capacity-planning utilities. Each project's README also provides integration checks against its running services. Use `make smoke-all` for the shared infrastructure's end-to-end sequence, starting with Hadoop and then S3 and Spark. Stop other stacks before running it.
+From the chapter directory, `make test` executes the pure Python unit tests for the four introductory projects and the shared data-generation/capacity-planning utilities. Each project's README also provides integration checks against its running services. Use `make smoke-all` for the shared infrastructure's end-to-end sequence, starting with Hadoop and then S3 and Python compute. Stop other stacks before running it. See [VALIDATION.md](VALIDATION.md) for completed and pending checks. The [Chapter 8 labs](../big-data-offline-processing/README.md) have their own stack; stop this chapter with `make stop-all` before switching.

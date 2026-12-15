@@ -1,5 +1,7 @@
 # Stream Processing Fundamentals — Event Time, Windows and State
 
+Run commands from this lab directory unless otherwise indicated.
+
 This standalone lab accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It processes synthetic order events from Kafka and incrementally maintains order counts and revenue in PostgreSQL. A FastAPI endpoint exposes the accepted events, event-time progress and window state. The same accepted input is also aggregated as a bounded batch for comparison.
 
 ## Learning goals
@@ -268,3 +270,5 @@ make down
 The unit tests cover window assignment, lateness and batch/stream agreement. The smoke test publishes a fresh trace and checks persisted results. If a run does not complete, inspect `docker compose logs processor`, topic creation and consumer group lag. A malformed message can stop the processor; this lab does not implement a dead-letter topic. `make down` preserves Kafka and PostgreSQL state. `make reset` deletes both volumes, including events, offsets and aggregates.
 
 The lab intentionally uses a single Kafka partition, one processor and fixed window rules. Persistent state and event history are retained for inspection; no automatic state retention or distributed recovery protocol is configured.
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

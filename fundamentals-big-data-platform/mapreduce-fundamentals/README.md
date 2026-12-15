@@ -356,3 +356,5 @@ make down       # stop stack, preserve MongoDB data
 If the API or Mongo Express is unavailable, inspect `make status` and `make logs`, and retry `make up`. Mongo Express 1.0.2 uses `ME_CONFIG_BASICAUTH: "false"` to disable its login prompt. To recreate the database from scratch, run `make reset` (deletes the project's persistent documents and stage outputs).
 
 The next lab, [Distributed MapReduce](../distributed-mapreduce/README.md), executes the same programming model using separate worker containers and a task broker.
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

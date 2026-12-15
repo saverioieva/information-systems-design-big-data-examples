@@ -20,7 +20,8 @@ set of architectural concepts and includes instructions for local experimentatio
 | [`microservices-coordination-and-orchestration/`](microservices-coordination-and-orchestration/) | Chapter 4: Hexagonal microservices with asynchronous request processing, Transactional Outbox (Python Polling Publisher and Python WAL Tailing → RabbitMQ), Saga choreography/orchestration and isolation, and DDD aggregates |
 | [`event-driven-architecture/`](event-driven-architecture/) | Chapter 5: Apache Kafka fundamentals; PostgreSQL CDC with Debezium and Kafka–RabbitMQ integration; aggregate-only vs. Event Sourcing persistence, snapshots, optimistic locking and idempotent message processing; aligned framework-based (`eventsourcing`) Saga choreography and orchestration (payment pivot, compensation, retriable Delivery creation, pseudo-event replies); CQRS with Kafka and MongoDB (clean business view, separate snapshots and processing metadata, local replica-set transactions), optional exact-event and Saga consistency tokens issued at creation, query-side snapshot rebuilds; autonomous event-sourced Delivery lifecycle |
 | [`external-api-patterns/`](external-api-patterns/) | Chapter 6: API Gateway, request routing, API Composition, Backends for Frontends (BFF), and partial failure handling; GraphQL gateways with queries, nested resolvers, aliases and mutations; code-first (Strawberry) vs. schema-first (Ariadne) implementations; integrated GraphQL capstone reusing the Chapter 5 Saga, Delivery and CQRS backend |
-| [`fundamentals-big-data-platform/`](fundamentals-big-data-platform/) | Chapter 7: Big Data platform fundamentals and architecture; local and distributed MapReduce with Python, Kafka and MongoDB; ETL, Data Lakes, Data Warehouses and Data Marts with PostgreSQL; batch and stream processing with Kafka, stateful aggregations and windowing; Apache Hadoop, HDFS, YARN, replication, data locality and distributed job execution; S3-compatible object storage with SeaweedFS and boto3; decoupled storage and compute with Apache Spark and JupyterLab |
+| [`fundamentals-big-data-platform/`](fundamentals-big-data-platform/) | Chapter 7: Big Data platforms and architecture; local and distributed MapReduce with Python, Kafka and MongoDB; S3 data lakes, Python ETL, dimensional warehouses and data marts with PostgreSQL and ClickHouse; batch and stream processing with Kafka and PostgreSQL, event time and windowing; Hadoop 3.5, HDFS, YARN, replication and data locality; S3-compatible object storage with SeaweedFS and Boto3; independent storage and compute lifecycles with disposable Python containers and JupyterLab |
+| [`big-data-offline-processing/`](big-data-offline-processing/) | Chapter 8: Distributed data processing and analytics; Hive 4.1 on HDFS, HiveQL, storage formats, partitioning and bucketing; Spark/PySpark 4.1, RDDs, transformations and actions, lineage, narrow and wide dependencies, shuffle and persistence; DataFrames, Spark SQL, query plans, Parquet, HDFS/S3 and shared Hive Metastore interoperability; optional Iceberg lakehouse and FTGO data engineering capstone |
 
 Additional examples may be added as the course progresses.
 
@@ -42,7 +43,8 @@ Then open the course block you want to study:
 - [`microservices-coordination-and-orchestration/README.md`](microservices-coordination-and-orchestration/README.md)
 - [`event-driven-architecture/README.md`](event-driven-architecture/README.md)
 - [`external-api-patterns/README.md`](external-api-patterns/README.md)
-- [`fundamentals-big-data-platform/README.md`](fundamentals-big-data-platform/README.md)
+- [`fundamentals-big-data-platform/README.md`](fundamentals-big-data-platform/README.md) — Chapter 7 (seven labs)
+- [`big-data-offline-processing/README.md`](big-data-offline-processing/README.md) — Chapter 8 (five labs)
 
 The block-level README files contain the recommended sequence, requirements,
 and commands for running their examples.
@@ -52,7 +54,7 @@ and commands for running their examples.
 1. Follow the order suggested for the selected course block.
 2. Run one example at a time.
 3. Read the observations and comparison notes before moving to the next example.
-4. Stop and clean up the current example before starting another one.
+4. Stop the current example before starting another one; keep its data unless you intend to reset it.
 
 Most examples use Docker Compose. Typical commands are:
 
@@ -60,8 +62,18 @@ Most examples use Docker Compose. Typical commands are:
 docker compose up -d --build
 docker compose ps
 docker compose logs
-docker compose down -v
+docker compose down
 ```
+
+For Chapters 7 and 8, use the lab-specific Makefiles and README instructions.
+These chapters share host ports: run `make stop-all` from
+`fundamentals-big-data-platform/` before starting Chapter 8, and `make down`
+from `big-data-offline-processing/` before returning to Chapter 7.
+`docker compose down -v` and the chapter-level `make reset` targets delete
+named volumes and are intended only for deliberate resets. See the chapter
+[7 validation notes](fundamentals-big-data-platform/VALIDATION.md) and
+[8 validation notes](big-data-offline-processing/VALIDATION.md) for the
+checks completed and the local integration checks still required.
 
 ## Scope
 

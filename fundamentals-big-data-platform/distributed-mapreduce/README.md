@@ -1,5 +1,7 @@
 # Distributed MapReduce — Kafka Partitioned Shuffle
 
+Run commands from this lab directory unless otherwise indicated.
+
 This standalone laboratory accompanies [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). It extends [MapReduce Fundamentals](../mapreduce-fundamentals/README.md) from local multiprocessing to independent mapper and reducer containers communicating through Kafka. MongoDB stores input documents, durable intermediate contributions, job metadata and final results. A FastAPI coordinator implements the batch lifecycle explicitly.
 
 ## Learning goals
@@ -224,3 +226,5 @@ Unit tests verify deterministic datasets, partitioning, combined counts, empty p
 `make down` retains MongoDB and Kafka volumes. `make reset` removes the current lab's volumes and job history. Do not delete Kafka offsets or topic data independently of MongoDB if you need to resume existing jobs. These are localhost-only teaching services without production authentication.
 
 This lab models distributed execution through independent container processes on one Docker host. It is not Hadoop: it has no HDFS data locality, distributed broker replication, production sort/merge Shuffle or autonomous scheduler. Lab 4 uses Kafka for continuously arriving events and windowing, while this lab explicitly marks the completion of a bounded batch.
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

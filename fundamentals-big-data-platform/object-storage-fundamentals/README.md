@@ -1,5 +1,7 @@
 # S3-Compatible Object Storage
 
+Part of [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). Run commands from this lab directory unless otherwise indicated.
+
 Explore object storage through the S3 API using a local SeaweedFS service. Unlike a file system, the interface addresses objects by bucket and key; prefixes organize keys logically. Use Boto3 to upload, retrieve, list and copy objects, inspect metadata and generate time-limited access URLs.
 
 ## Learning goals
@@ -136,3 +138,5 @@ make down
 - [SeaweedFS](https://github.com/seaweedfs/seaweedfs)
 - [Amazon S3 API reference](https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html)
 - [Boto3 S3 reference](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html)
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

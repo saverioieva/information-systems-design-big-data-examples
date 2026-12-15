@@ -1,4 +1,4 @@
-.PHONY: up seed compute-up run-job compute-down inspect test down
+.PHONY: up seed compute-up run-job compute-down inspect verify-report test down
 up:
 	$(MAKE) -C .. storage-up
 seed:
@@ -9,6 +9,8 @@ run-job:
 	$(MAKE) -C .. run-job
 compute-down:
 	$(MAKE) -C .. compute-down
+verify-report:
+	$(MAKE) -C .. verify-report
 inspect:
 	$(MAKE) -C .. inspect-storage
 test:
@@ -23,4 +25,5 @@ demo:
 	$(MAKE) compute-up
 	$(MAKE) run-job
 	$(MAKE) compute-down
+	$(MAKE) verify-report
 	$(MAKE) inspect

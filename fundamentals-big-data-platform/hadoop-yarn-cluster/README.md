@@ -1,5 +1,7 @@
 # Hadoop Cluster and YARN
 
+Part of [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). Run commands from this lab directory unless otherwise indicated.
+
 Explore the execution of a distributed MapReduce job on a local Hadoop 3 cluster. HDFS persists and replicates input blocks, YARN allocates resources and launches application processes, and MapReduce performs the computation. The JobHistory Server exposes information about completed jobs.
 
 ## Learning goals
@@ -203,6 +205,10 @@ make down
 
 ## References
 
-- [Apache Hadoop documentation](https://hadoop.apache.org/docs/r3.4.3/)
+- [Apache Hadoop documentation](https://hadoop.apache.org/docs/r3.5.0/)
 - [HDFS architecture](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
 - [YARN architecture](https://hadoop.apache.org/docs/current/hadoop-yarn/hadoop-yarn-site/YARN.html)
+
+The cluster uses Hadoop 3.5.0 (Java 17). A fresh HDFS volume is used for this version; seed the dataset again after the update.
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

@@ -1,5 +1,7 @@
 # Data Storage Patterns — Data Lake, Warehouses and Marts
 
+Run commands from this lab directory unless otherwise indicated.
+
 Standalone lab for [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). Follow synthetic FTGO orders from an S3-compatible raw data lake to **two equivalent dimensional data warehouses**, then to sales and delivery data marts. Compare PostgreSQL's row-oriented tables with ClickHouse's column-oriented MergeTree tables using the same data and SQL.
 
 ## Learning goals
@@ -302,3 +304,5 @@ The new version uses new volumes for the staging area and PostgreSQL star schema
 - [ClickHouse Python integration](https://clickhouse.com/integrations/python)
 
 All exposed ports bind to localhost. Credentials are for disposable classroom environments only.
+
+See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.

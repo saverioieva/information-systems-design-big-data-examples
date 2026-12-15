@@ -1,7 +1,7 @@
 name: bigdata-course
 services:
   namenode:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -29,7 +29,7 @@ services:
     - 127.0.0.1:9870:9870
     volumes:
     - ./conf:/conf:ro
-    - name_data:/data
+    - name_data_35:/data
     - ./datasets:/datasets:ro
     healthcheck:
       test:
@@ -41,7 +41,7 @@ services:
     profiles:
     - hadoop
   datanode1:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -65,12 +65,12 @@ services:
         condition: service_healthy
     volumes:
     - ./conf:/conf:ro
-    - dn1_data:/data
+    - dn1_data_35:/data
     - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
     profiles:
     - hadoop
   datanode2:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -94,12 +94,12 @@ services:
         condition: service_healthy
     volumes:
     - ./conf:/conf:ro
-    - dn2_data:/data
+    - dn2_data_35:/data
     - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
     profiles:
     - hadoop
   datanode3:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -123,12 +123,12 @@ services:
         condition: service_healthy
     volumes:
     - ./conf:/conf:ro
-    - dn3_data:/data
+    - dn3_data_35:/data
     - ./scripts/hadoop_worker.sh:/lab/worker.sh:ro
     profiles:
     - hadoop
   resourcemanager:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     hostname: resourcemanager
@@ -152,7 +152,7 @@ services:
     ports:
     - 127.0.0.1:8088:8088
   historyserver:
-    image: apache/hadoop:3.4.3
+    image: apache/hadoop:3.5.0
     platform: linux/amd64
     user: root
     hostname: historyserver
@@ -198,60 +198,29 @@ services:
     - 127.0.0.1:8333:8333
     volumes:
     - object_data:/data
-  spark-master:
-    image: bigdata-course-runtime:3.5.8
-    build: &id002
+  compute:
+    image: bigdata-course-python:3.11
+    build:
       context: ./runtime
-    environment: &id003
-      SPARK_NO_DAEMONIZE: '1'
-      PYSPARK_PYTHON: /usr/local/bin/python
+    profiles:
+    - compute
+    environment:
       PYTHONPATH: /workspace
-      HADOOP_CONF_DIR: /conf
-      AWS_ACCESS_KEY_ID: lab
-      AWS_SECRET_ACCESS_KEY: lab-secret
-      AWS_DEFAULT_REGION: us-east-1
+      S3_ENDPOINT: http://seaweedfs:8333
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-    volumes: &id004
-    - ./conf:/conf:ro
-    profiles:
-    - spark
-    hostname: spark-master
-    command:
-    - /bin/sh
-    - -c
-    - exec "$$SPARK_HOME/bin/spark-class" org.apache.spark.deploy.master.Master --host
-      spark-master --port 7077 --webui-port 8080
-    ports:
-    - 127.0.0.1:8080:8080
-    healthcheck:
-      test:
-      - CMD
-      - python
-      - -c
-      - import socket; socket.create_connection(('localhost',7077),2).close()
-      interval: 5s
-      timeout: 3s
-      retries: 30
-  spark-worker:
-    image: bigdata-course-runtime:3.5.8
-    build: *id002
-    environment: *id003
-    volumes: *id004
-    profiles:
-    - spark
-    command:
-    - /bin/sh
-    - -c
-    - exec "$$SPARK_HOME/bin/spark-class" org.apache.spark.deploy.worker.Worker --cores
-      2 --memory 2g spark://spark-master:7077
-    depends_on:
-      spark-master:
-        condition: service_healthy
+    volumes:
+    - ./scripts:/workspace/scripts:ro
+    command: ["sleep", "infinity"]
   jupyter:
-    image: bigdata-course-runtime:3.5.8
-    build: *id002
-    environment: *id003
+    image: bigdata-course-python:3.11
+    build:
+      context: ./runtime
+    environment:
+      PYTHONPATH: /workspace
+      S3_ENDPOINT: http://seaweedfs:8333
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     volumes:
     - ./:/workspace
     - ./conf:/conf:ro
@@ -269,8 +238,6 @@ services:
     - --IdentityProvider.token=bigdata-lab
     ports:
     - 127.0.0.1:8888:8888
-    - 127.0.0.1:4040:4040
-    - 127.0.0.1:4041:4041
     healthcheck:
       test:
       - CMD
@@ -281,8 +248,8 @@ services:
       timeout: 5s
       retries: 30
 volumes:
-  name_data: null
-  dn1_data: null
-  dn2_data: null
-  dn3_data: null
+  name_data_35: null
+  dn1_data_35: null
+  dn2_data_35: null
+  dn3_data_35: null
   object_data: null
