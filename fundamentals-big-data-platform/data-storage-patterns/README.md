@@ -15,19 +15,41 @@ Standalone lab for [Chapter 7 — Big Data Platforms: Fundamentals and Architect
 ## Architecture
 
 ```mermaid
-flowchart LR
-    S[FTGO synthetic source] --> F[Staged JSONL]
-    F -->|Ingest unchanged| L[(SeaweedFS S3 / raw)]
-    L -->|Extract raw records| E[Python ETL / validate and deduplicate]
-    E -->|Same facts and dimensions| P[(PostgreSQL / row-oriented)]
-    E -->|Same facts and dimensions| C[(ClickHouse / column-oriented)]
-    P --> PS[Sales Mart]
-    P --> PD[Delivery Mart]
-    C --> CS[Sales Mart]
-    C --> CD[Delivery Mart]
+flowchart TD
+    S["FTGO generator: staged.jsonl"] -->|"make ingest: put_object (unchanged bytes)"| L
+    subgraph LAKE["Data Lake — SeaweedFS S3"]
+        L["raw / ftgo/orders.jsonl<br/>Mixed JSONL records: orders, duplicates, invalid orders, logs"]
+    end
+    L -->|"make etl: get_object"| R["Python: decode_records + transform<br/>Schema-on-read: parse, validate, deduplicate"]
+    R --> T["star_schema: one shared set of typed facts,<br/>dimensions and quality counts"]
+    subgraph PG["PostgreSQL — database analytics"]
+        P["warehouse schema<br/>Row-oriented star tables"]
+        PS["marts.sales"]
+        PD["marts.delivery"]
+        P --> PS
+        P --> PD
+    end
+    subgraph CH["ClickHouse"]
+        C["warehouse database<br/>Column-oriented MergeTree star tables"]
+        CS["marts.sales"]
+        CD["marts.delivery"]
+        C --> CS
+        C --> CD
+    end
+    T -->|"Schema-on-write: load_pg"| P
+    T -->|"Schema-on-write: load_ch"| C
 ```
 
-The data lake is independent of both warehouses. Its raw object contains accepted and rejected records, including nested objects and duplicates. The ETL interprets the structure when reading the object, validates and deduplicates the records, and loads the **same snapshot** into both target engines. The two data marts in each database are logical SQL views, not physically duplicated tables. This is ETL **relative to the warehouse targets**, even though raw data is first loaded into the lake.
+The lake, warehouses and marts have different responsibilities. The two warehouses are **parallel alternative implementations**, not successive processing stages: the same transformed snapshot is loaded into both. Each has its own pair of marts, implemented as ordinary SQL views over its own warehouse. The arrows from warehouse to mart represent logical query dependencies, not an additional data-copying step.
+
+| Layer | What is stored or exposed | When the analytical schema is applied |
+| --- | --- | --- |
+| Data Lake | Original JSONL bytes in `s3://raw/ftgo/orders.jsonl` | At extraction and interpretation by the consumer (schema-on-read) |
+| ETL | Temporary Python records and lists of dimension/fact rows | Parsing, validation, conversion, deduplication and dimensional mapping |
+| Data Warehouse | Persistent typed tables in PostgreSQL and ClickHouse | Target tables are defined before inserting rows (schema-on-write) |
+| Data Marts | Logical SQL views with fixed output columns and business-specific aggregations | View definitions describe the query schema; results are computed when queried |
+
+This is ETL **relative to the warehouse targets**, even though source bytes are first loaded into the lake. No separate database server, storage volume or materialized table is created for the marts.
 
 | Service | Role | Access |
 | --- | --- | --- |
@@ -39,13 +61,42 @@ The data lake is independent of both warehouses. Its raw object contains accepte
 
 SeaweedFS uses the same version as the later object storage lab but its own Compose project and volume. The host S3 port is 8334, not the shared infrastructure's 8333. The four named volumes persist staged data, raw objects, PostgreSQL and ClickHouse independently. This is a local, single-node exercise, not a distributed warehouse or a production data lake with a catalog and governance.
 
-### Star schema
+### Data Lake: object layout and source record structure
+
+```text
+SeaweedFS (S3-compatible object storage)
+└── bucket: raw
+    └── object key: ftgo/orders.jsonl
+        ├── line 1: valid order O00000
+        ├── ...   : other valid orders
+        ├── line 7: invalid order (missing fields, negative amount)
+        ├── line 8: duplicate order O00000
+        └── line 9: system log
+```
+
+This is the expected layout for `COUNT=6`. `ftgo/` is a key prefix, not a relational schema or a physical directory requirement. The lake stores a **single object**, not one object per order. The generator produces JSON objects with the following shape for valid orders; other records need not conform to it.
+
+| Source JSON path | Meaning / expected type for a valid order |
+| --- | --- |
+| `type` | String discriminator; only `order` records are selected |
+| `order_id` | String order identifier |
+| `restaurant.id`, `restaurant.name`, `restaurant.cuisine` | Nested restaurant description (strings) |
+| `customer_id`, `customer_segment` | Customer identifier and segment (strings) |
+| `day` | ISO date string, converted to a Python `date` |
+| `amount_cents`, `delivery_minutes` | Nonnegative integer measures |
+| `source` | Source label; not used in the warehouse mapping |
+
+For example, the invalid order `{"type":"order","order_id":"invalid","amount_cents":-1}` and the log `{"type":"system_log","message":"kitchen healthy"}` can coexist with complete orders in the same object. JSON is a serialization format; it does not by itself impose the order schema. The source schema above is a description of the producer's valid records, not an S3 constraint.
+
+### Data Warehouse: logical Star Schema
+
+The fact table is the center of the star. The dimensions describe the date, restaurant and customer of each accepted order. The same logical model is implemented independently in both engines.
 
 ```mermaid
 erDiagram
-    DIM_DATE ||--o{ FACT_ORDERS : day
-    DIM_RESTAURANT ||--o{ FACT_ORDERS : restaurant_id
-    DIM_CUSTOMER ||--o{ FACT_ORDERS : customer_id
+    DIM_DATE ||--o{ FACT_ORDERS : "day"
+    DIM_RESTAURANT ||--o{ FACT_ORDERS : "restaurant_id"
+    DIM_CUSTOMER ||--o{ FACT_ORDERS : "customer_id"
     DIM_DATE {
         date day PK
         int year
@@ -71,20 +122,62 @@ erDiagram
     }
 ```
 
-**Grain:** one fact row per accepted order. The order ID identifies that event. A fact is linked to exactly one member of each dimension. Measures include the order amount (integer cents) and the delivery duration (minutes). Revenue is additive; average duration is computed from the underlying observations, not by averaging already aggregated averages.
+**Grain:** one fact row per accepted order. Each fact references exactly one member of each dimension; a dimension member can be referenced by many facts. `order_id` is the logical fact key. The natural dimension keys (`day`, `restaurant_id`, `customer_id`) are sufficient for this static snapshot; surrogate keys and slowly changing dimensions are beyond the scope of this lab.
 
-| Relation | Grain and role |
-| --- | --- |
-| `warehouse.fact_orders` | One row per order; keys and measures |
-| `warehouse.dim_date` | One row per distinct order date; calendar attributes |
-| `warehouse.dim_restaurant` | One row per restaurant; name and cuisine |
-| `warehouse.dim_customer` | One row per customer; segment |
-| `warehouse.quality` | One row per validation outcome |
-| `warehouse.orders` | Joined convenience view of the facts and descriptive attributes |
-| `marts.sales` | Day and restaurant; order count and revenue |
-| `marts.delivery` | Restaurant; count of orders with a delivery duration and average duration |
+**Measures:** `amount_cents` is additive across orders; `delivery_minutes` is a duration that can be summed or averaged. The mean is derived from the underlying observations (sum divided by count), not from an unweighted average of previously aggregated averages. Order count is derived with `COUNT(*)`. No monetary floating-point conversion is required.
 
-The diagram expresses **logical** keys and relationships. PostgreSQL enforces primary and foreign keys and nonnegative measures. ClickHouse `ORDER BY` defines the sorting key of MergeTree; it is not a uniqueness constraint and does not enforce foreign keys. The shared ETL enforces uniqueness and dimension consistency before loading either target. Natural keys are sufficient for this static snapshot; surrogate keys and slowly changing dimensions are beyond the scope of this lab.
+#### From source record to dimensional rows
+
+```mermaid
+flowchart LR
+    O["Raw order O00000<br/>Nested restaurant + customer + date + measures"]
+    O --> D["dim_date<br/>2026-01-01, 2026, 1, 1"]
+    O --> R["dim_restaurant<br/>R0, Restaurant 0, Italian"]
+    O --> C["dim_customer<br/>C0, regular"]
+    O --> F["fact_orders<br/>O00000, 2026-01-01, R0, C0, 1000, 15"]
+    F -. "day" .-> D
+    F -. "restaurant_id" .-> R
+    F -. "customer_id" .-> C
+```
+
+Solid arrows represent the ETL mapping; dashed arrows represent logical fact-to-dimension references. A source order contributes a fact and creates or reuses its dimension members. `restaurant.name` and `restaurant.cuisine` are not repeated in each fact. Calendar attributes are derived from `day`; `customer_segment` becomes `dim_customer.segment`; `type` and `source` are not stored in the star tables. Repeated dimension identifiers with the same description reuse a dimension member. Conflicting descriptions for an identifier are rejected by the ETL for this snapshot.
+
+#### Physical table definitions
+
+| Table | Columns (PostgreSQL / ClickHouse types) | Logical key / role |
+| --- | --- | --- |
+| `warehouse.dim_date` | `day` (date / Date); `year` (integer / UInt16); `month`, `day_of_month` (integer / UInt8) | `day` |
+| `warehouse.dim_restaurant` | `restaurant_id`, `restaurant_name`, `cuisine` (text / String) | `restaurant_id` |
+| `warehouse.dim_customer` | `customer_id`, `segment` (text / String) | `customer_id` |
+| `warehouse.fact_orders` | `order_id`, `restaurant_id`, `customer_id` (text / String); `day` (date / Date); `amount_cents`, `delivery_minutes` (integer / UInt32) | `order_id`; three dimension references |
+| `warehouse.quality` | `reason` (text / String); `total` (integer / UInt32) | `reason`; ETL quality counts, not a dimension |
+
+The SQL definitions are in [`sql/init.sql`](sql/init.sql) (PostgreSQL) and [`sql/clickhouse.sql`](sql/clickhouse.sql) (ClickHouse). In PostgreSQL, `warehouse` and `marts` are schemas in database `analytics`; in ClickHouse they are databases. PostgreSQL uses row-oriented heap tables and enforces PK, FK, NOT NULL and the nonnegative measure checks in the DDL. ClickHouse uses column-oriented MergeTree tables with non-Nullable columns and typed values. Its fact table is sorted by `(day, restaurant_id, order_id)`; dimensions are sorted by their natural keys. ClickHouse `ORDER BY` is not a uniqueness constraint and does not enforce foreign keys. The diagram expresses **logical** keys and relationships; the shared ETL is responsible for uniqueness and dimension consistency for both targets.
+
+The separate `warehouse.quality` table records the number of accepted, duplicate, invalid and non-order records. The convenience view `warehouse.orders` joins facts with restaurant and customer descriptions; it is not an additional fact table.
+
+### Data Marts: business-oriented view schemas
+
+```mermaid
+flowchart LR
+    F["warehouse.fact_orders<br/>day, restaurant_id, amount_cents, delivery_minutes"]
+    R["warehouse.dim_restaurant<br/>restaurant_id, restaurant_name"]
+    F --> S["marts.sales<br/>JOIN + GROUP BY day, restaurant"]
+    R --> S
+    F --> D["marts.delivery<br/>JOIN + GROUP BY restaurant"]
+    R --> D
+    S --> SO["day, restaurant_id, restaurant_name,<br/>orders, revenue_cents"]
+    D --> DO["restaurant_id, restaurant_name,<br/>deliveries, avg_minutes"]
+```
+
+Both views are defined in [`sql/views.sql`](sql/views.sql) and created in each engine at initialization. The diagram shows the columns relevant to the two marts, not every column of the input tables. Neither mart joins `dim_date` or `dim_customer`: the date key in the fact is sufficient for the sales grain, and customer attributes are not used in either view.
+
+| View | Grain | Output columns and measures |
+| --- | --- | --- |
+| `marts.sales` | One row per day and restaurant | `day`, `restaurant_id`, `restaurant_name`, `orders` = `COUNT(*)`, `revenue_cents` = `SUM(amount_cents)` |
+| `marts.delivery` | One row per restaurant | `restaurant_id`, `restaurant_name`, `deliveries` = `COUNT(*)`, `avg_minutes` = rounded `SUM(delivery_minutes) / COUNT(*)` (decimal, two places) |
+
+All accepted orders have a valid duration; `deliveries` counts those orders, not independent delivery events. There is no separate delivery event source or status filter in this lab. The views have fixed logical schemas; aggregate result types can differ between engines. They are **not materialized views**: querying a mart executes its joins and aggregation over the current warehouse snapshot. No ETL writes rows to the marts.
 
 ### Source code
 
@@ -155,6 +248,54 @@ AWS_ACCESS_KEY_ID=lab AWS_SECRET_ACCESS_KEY=lab-secret AWS_DEFAULT_REGION=us-eas
 
 A successful ETL never modifies the raw object. Generating new staged data does not alter the lake until `make ingest` runs.
 
+### Where schema-on-read and schema-on-write actually occur
+
+Follow the boundary in the running lab, rather than treating the two terms as properties of file formats.
+
+| Step | Evidence in the implementation | Interpretation |
+| --- | --- | --- |
+| `make ingest` | [`app/lake.py`](app/lake.py): `ingest()` calls `put_object(..., Body=payload)` | Raw bytes are stored without checking order fields, their types or their relationships. This is the deferred-schema storage step, not the read-time interpretation itself. |
+| `make inspect-raw` | [`app/main.py`](app/main.py): `inspect-raw` reads and prints the raw lines | Observe the retained source records and SHA-256; printing raw bytes is not schema inference or order validation. |
+| `make etl` (extract/transform) | [`app/lake.py`](app/lake.py): `read_raw()` and `decode_records()`; [`app/model.py`](app/model.py): `transform()` and `star_schema()` | **Schema-on-read:** Python interprets the raw JSONL using explicit application rules, selects orders, validates fields and converts them into typed dimensional rows. No automatic schema inference is required. |
+| `make up` (initialization), then `make etl` (load) | [`sql/init.sql`](sql/init.sql), [`sql/clickhouse.sql`](sql/clickhouse.sql), [`app/main.py`](app/main.py): `load_pg()` and `load_ch()` | **Schema-on-write:** target columns and types are defined before the load, and typed rows are inserted into the existing tables. PostgreSQL also checks relational constraints; ClickHouse does not enforce the logical PK/FK constraints. |
+| `make query-marts` | [`sql/views.sql`](sql/views.sql) | Query-time aggregation over already structured tables. This is not the lake's schema-on-read mechanism. |
+
+The following excerpts are from the actual implementation (some surrounding lines omitted):
+
+```python
+# app/lake.py: ingestion does not parse the payload
+s3.put_object(Bucket=BUCKET, Key=KEY, Body=payload,
+              ContentType='application/x-ndjson')
+```
+
+```python
+# app/main.py: ETL, where source interpretation precedes the typed load
+payload = lake.read_raw(lake.s3_client())
+rows, quality = transform(lake.decode_records(payload))
+tables = star_schema(rows, quality)
+load_pg(tables)
+# load_ch(tables) follows, inside error handling
+```
+
+`decode_records()` parses each nonblank JSONL line with `json.loads()`. `transform()` then checks the order record structure, required attributes, date range, integer measures and consistent dimension descriptions; it also removes repeated accepted order IDs. Syntactically malformed JSON is a different case: decoding raises an error and the ETL stops before loading either warehouse. The synthetic invalid order is well-formed JSON but fails business validation.
+
+Compare this with the predeclared PostgreSQL fact schema (from `sql/init.sql`):
+
+```sql
+CREATE TABLE IF NOT EXISTS warehouse.fact_orders (
+    order_id text PRIMARY KEY,
+    day date NOT NULL REFERENCES warehouse.dim_date(day),
+    restaurant_id text NOT NULL REFERENCES warehouse.dim_restaurant(restaurant_id),
+    customer_id text NOT NULL REFERENCES warehouse.dim_customer(customer_id),
+    amount_cents integer NOT NULL CHECK(amount_cents >= 0),
+    delivery_minutes integer NOT NULL CHECK(delivery_minutes >= 0)
+);
+```
+
+**Classroom observation:** after `make generate COUNT=6`, `make ingest` and `make inspect-raw`, note the nine raw records and the SHA-256. Run the ETL and the quality report in the next section: only six rows become facts, while the other three are counted as one duplicate, one invalid order and one non-order record. Run `make inspect-raw` again: all nine records and the same SHA-256 must remain. Then inspect the DDL or the table definitions in Adminer / ClickHouse. This demonstrates that source interpretation happens when reading the lake, whereas the warehouse has a predefined schema for writes. The rejection of bad source records is done by the ETL before insertion; it is not evidence that the database rejected those particular records.
+
+The lake could also impose a schema at ingestion, and a warehouse can support flexible types; these terms describe the design choices demonstrated by this particular implementation, not universal restrictions of S3, JSON or SQL databases.
+
 ## 3. Transform and load both warehouses
 
 ```bash
@@ -164,7 +305,7 @@ make query-dimensions
 make query-warehouse
 ```
 
-Python extracts the raw object using Boto3, selects order records, validates the required fields, converts date strings, rejects conflicting dimension descriptions, and deduplicates by order ID. It creates dimension rows and order facts once, then loads both engines. The raw record is interpreted at read time; the warehouses enforce typed columns at write time.
+Python extracts the raw object using Boto3, selects order records, validates the required fields, converts date strings, rejects conflicting dimension descriptions, and deduplicates by order ID. It creates dimension rows and order facts once, then loads both engines. The read-time interpretation and the predefined target schemas are the two boundaries documented above.
 
 | Quality outcome | Expected count |
 | --- | ---: |
@@ -250,7 +391,20 @@ SELECT * FROM marts.delivery ORDER BY restaurant_id;
 | Restaurant 1 | 2 | 2500 | 17.50 |
 | Restaurant 2 | 2 | 2700 | 18.50 |
 
-The sales mart exposes daily revenue and order volume, while the delivery mart exposes the delivery duration and count by restaurant. Both reuse the same facts rather than storing independent copies. Delivery duration is rounded using decimal arithmetic to avoid different floating-point tie-rounding behavior. `make compare` verifies the complete fact table, dimension tables, quality rows, both marts and the dimensional query across the two engines; it is intended for the lab-sized snapshots.
+The table above summarizes both marts by restaurant for the six-order demo; it is **not** the direct output of `marts.sales`, whose grain is day and restaurant. For example, the actual sales rows for `R0` are:
+
+| day | restaurant_id | restaurant_name | orders | revenue_cents |
+| --- | --- | --- | ---: | ---: |
+| 2026-01-01 | R0 | Restaurant 0 | 1 | 1000 |
+| 2026-01-04 | R0 | Restaurant 0 | 1 | 1300 |
+
+The corresponding delivery view row is:
+
+| restaurant_id | restaurant_name | deliveries | avg_minutes |
+| --- | --- | ---: | ---: |
+| R0 | Restaurant 0 | 2 | 16.50 |
+
+The sales mart exposes daily revenue and order volume, while the delivery mart exposes average duration and count by restaurant. Both reuse the same facts rather than storing independent copies. Delivery duration is rounded using decimal arithmetic to avoid different floating-point tie-rounding behavior. `make compare` verifies the complete fact table, dimension tables, quality rows, both marts and the dimensional query across the two engines; it is intended for the lab-sized snapshots.
 
 ## 6. Row-oriented versus column-oriented storage
 

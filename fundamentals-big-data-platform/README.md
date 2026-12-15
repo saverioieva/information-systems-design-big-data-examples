@@ -6,11 +6,11 @@ Hands-on examples for Chapter 7 (A.Y. 2026/27) of **Information Systems Design a
 
 | Project | What you will learn | Main technologies |
 | --- | --- | --- |
-| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Implement Word Count through Map, Shuffle and Reduce; inspect intermediate key-value pairs and the effect of a combiner; benchmark sequential and local multicore execution. | Python, FastAPI, MongoDB |
+| [MapReduce Fundamentals](mapreduce-fundamentals/README.md) | Implement Word Count through Map, Shuffle and Reduce; inspect intermediate key-value pairs and the effect of a combiner; benchmark sequential and local multicore execution with and without persistent stage storage. | Python, FastAPI, MongoDB |
 | [Distributed MapReduce](distributed-mapreduce/README.md) | Execute map tasks on multiple workers, use Kafka for key-partitioned Shuffle, coordinate batch completion, benchmark scalability and observe replay. | FastAPI, Kafka, MongoDB, Python workers, Kafbat UI |
 | [Data Storage Patterns](data-storage-patterns/README.md) | Ingest raw JSONL into an S3 data lake; load a common star schema into row- and column-oriented warehouses, query two data marts and compare analytical storage and SQL. | SeaweedFS, S3, JSONL, Python ETL, PostgreSQL, ClickHouse, Adminer |
 | [Stream Processing Fundamentals](stream-processing-fundamentals/README.md) | Compare batch and incremental aggregation; explore event time, tumbling, sliding and count windows. | Kafka, Python, PostgreSQL, FastAPI, Kafbat UI |
-| [Hadoop Cluster and YARN](hadoop-yarn-cluster/README.md) | Inspect HDFS blocks and replicas, execute actual MapReduce jobs through YARN, explore resource allocation and worker failures. | Hadoop, HDFS, YARN, JobHistory Server, JupyterLab |
+| [Hadoop Cluster and YARN](hadoop-yarn-cluster/README.md) | First use native HDFS commands, inspect four deterministic blocks, vary replication and verify reads during a DataNode failure; then execute MapReduce through YARN and explore resource allocation. | Hadoop, HDFS, YARN, JobHistory Server, JupyterLab |
 | [S3-Compatible Object Storage](object-storage-fundamentals/README.md) | Create buckets, manipulate objects, inspect metadata and prefixes, and generate presigned URLs. | SeaweedFS, S3 API, Boto3, JupyterLab |
 | [Decoupled Storage and Compute](decoupled-storage-compute/README.md) | Execute an analytical job in a disposable Python container and verify that input and output persist in object storage. | Python, Boto3, SeaweedFS, JupyterLab |
 
@@ -33,7 +33,9 @@ make demo
 make down
 ```
 
-All seven projects provide `make demo` for an introductory scenario. In MapReduce Fundamentals, `make demo-sequential`, `make demo-parallel` and `make benchmark` additionally compare local execution modes using reproducible synthetic text. Distributed MapReduce also provides `make benchmark` with the same synthetic workload, comparing 1, 2, 4 and 8 mapper/reducer workers per role. The first run may require substantial image downloads. The infrastructure labs also offer Jupyter notebooks for interactive exploration. Run `make down` in the project directory when finished. For the Hadoop lab, this stops only Hadoop services; run `make -C .. down` from that lab to stop the entire shared stack, including JupyterLab. To stop every stack from the chapter directory, use `make stop-all`.
+All seven projects provide `make demo` for an introductory scenario. In MapReduce Fundamentals, `make demo-sequential` and `make demo-parallel` illustrate local execution; `make benchmark` (in memory), `make benchmark-persistent` (MongoDB-backed stages), and `make benchmark-compare` compare the same reproducible synthetic text with sequential execution and pools of 2, 4 and 8 processes. Distributed MapReduce also provides `make benchmark` with the same synthetic workload, comparing 1, 2, 4 and 8 mapper/reducer workers per role. The first run may require substantial image downloads. The infrastructure labs also offer Jupyter notebooks for interactive exploration. Run `make down` in the project directory when finished. For the Hadoop lab, this stops only Hadoop services; run `make -C .. down` from that lab to stop the entire shared stack, including JupyterLab. To stop every stack from the chapter directory, use `make stop-all`.
+
+The Hadoop lab has two separate learning paths using the same volumes. From `hadoop-yarn-cluster/`, use `make hdfs-up` and `make hdfs-prepare` for filesystem operations, or `make hdfs-demo` for the non-failure HDFS sequence. The optional `make hdfs-fail` / `make hdfs-recover` experiment demonstrates replicated reads during a DataNode outage. Finish and recover before `make yarn-up`, which enables YARN for the MapReduce section. See the [Hadoop lab guide](hadoop-yarn-cluster/README.md#quick-learning-path).
 
 ## Infrastructure and shared datasets
 

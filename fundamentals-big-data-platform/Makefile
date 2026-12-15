@@ -47,7 +47,7 @@ notebook:
 	$(COMPOSE) up -d --build --wait jupyter
 hadoop-up:
 	ENABLE_YARN=true $(COMPOSE) up -d namenode resourcemanager datanode1 datanode2 datanode3
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
 	$(HDFS) dfs -mkdir -p /tmp /user/hive /warehouse /mr-history/tmp /mr-history/done
@@ -92,7 +92,7 @@ worker-failure:
 recover:
 	$(COMPOSE) start datanode1
 	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 run-job:
 	$(COMPOSE) exec -T compute python -m scripts.compute_job
 .PHONY: verify-report
@@ -123,14 +123,50 @@ config:
 
 .PHONY: hdfs-up
 hdfs-up:
+	$(COMPOSE) stop historyserver resourcemanager
 	ENABLE_YARN=false $(COMPOSE) up -d namenode datanode1 datanode2 datanode3
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
+
+
+# HDFS-only exercises; no dataset generator, notebook or YARN is required.
+REPLICAS ?= 3
+HDFS_BASICS = $(HADOOP) bash -s --
+.PHONY: hdfs-prepare hdfs-inspect hdfs-report hdfs-replicate hdfs-verify hdfs-fail hdfs-recover hdfs-cleanup hdfs-demo
+hdfs-prepare:
+	$(HDFS_BASICS) prepare < shared/scripts/hdfs_basics.sh
+hdfs-inspect:
+	$(HDFS_BASICS) inspect < shared/scripts/hdfs_basics.sh
+hdfs-report:
+	$(HDFS) dfsadmin -report
+hdfs-replicate:
+	$(HDFS_BASICS) replicate $(REPLICAS) < shared/scripts/hdfs_basics.sh
+hdfs-verify:
+	$(HDFS_BASICS) verify < shared/scripts/hdfs_basics.sh
+hdfs-fail:
+	$(MAKE) hdfs-replicate REPLICAS=3
+	$(COMPOSE) stop datanode1
+	$(HADOOP) timeout 300 bash -s -- 2 < shared/scripts/wait_hdfs.sh
+hdfs-recover:
+	$(COMPOSE) start datanode1
+	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
+	$(MAKE) hdfs-replicate REPLICAS=3
+	$(MAKE) hdfs-verify
+hdfs-cleanup:
+	$(HDFS_BASICS) cleanup < shared/scripts/hdfs_basics.sh
+hdfs-demo:
+	$(MAKE) hdfs-up
+	$(MAKE) hdfs-prepare
+	$(MAKE) hdfs-report
+	$(MAKE) hdfs-replicate REPLICAS=3
+	$(MAKE) hdfs-verify
+	$(MAKE) hdfs-replicate REPLICAS=2
 
 # Explicit end-to-end sequence, for a dedicated classroom stack.
 .PHONY: smoke-all
 smoke-all:
 	$(MAKE) config
+	$(MAKE) hdfs-demo
 	$(MAKE) hadoop-up
 	$(MAKE) seed-hdfs COUNT=$(COUNT)
 	$(MAKE) smoke-hadoop

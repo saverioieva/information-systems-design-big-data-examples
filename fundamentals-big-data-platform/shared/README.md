@@ -7,7 +7,7 @@ Common resources for [Hadoop Cluster and YARN](../hadoop-yarn-cluster/README.md)
 | `docker-compose.yml` | Shared Hadoop, SeaweedFS, Python compute and JupyterLab services, profiles and named volumes. |
 | `conf/` | Hadoop configuration files. |
 | `runtime/` | Shared Python runtime image (JupyterLab, Boto3, Pandas). |
-| `scripts/` | Dataset generation, capacity planning, storage and compute utilities. |
+| `scripts/` | Dataset generation, HDFS exercises and DataNode readiness, capacity planning, storage and compute utilities. |
 | `notebooks/` | Interactive lab notebooks. |
 | `datasets/` | Generated local data (not tracked by Git). |
 | `tests/` | Unit tests for shared utilities. |

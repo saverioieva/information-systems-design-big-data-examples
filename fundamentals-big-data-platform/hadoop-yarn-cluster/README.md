@@ -2,11 +2,13 @@
 
 Part of [Chapter 7 — Big Data Platforms: Fundamentals and Architecture](../README.md). Run commands from this lab directory unless otherwise indicated.
 
-Explore the execution of a distributed MapReduce job on a local Hadoop 3 cluster. HDFS persists and replicates input blocks, YARN allocates resources and launches application processes, and MapReduce performs the computation. The JobHistory Server exposes information about completed jobs.
+Explore HDFS independently of YARN, then execute distributed MapReduce jobs on the same local Hadoop 3 cluster. HDFS persists and replicates input blocks, YARN allocates resources and launches application processes, and MapReduce performs the computation. The JobHistory Server exposes information about completed jobs.
 
 ## Learning goals
 
-- Inspect the HDFS namespace, block locations and replication.
+- Use native HDFS commands to upload, read, download and inspect files.
+- Compare logical file size, block size, replica locations and storage overhead.
+- Read a replicated file with a DataNode stopped and verify its content after recovery.
 - Distinguish NameNode, DataNode, ResourceManager, NodeManager and ApplicationMaster responsibilities.
 - Submit Word Count and numerical estimation jobs, and inspect task counters and resource usage.
 - Relate block placement to map-task data locality and observe worker failure and recovery.
@@ -71,30 +73,187 @@ The lab uses one NameNode, a replication factor of **2**, and a 1 MiB block size
 | [hdfs-site.xml](../shared/conf/hdfs-site.xml) | Storage directories, block size, replication. |
 | [yarn-site.xml](../shared/conf/yarn-site.xml) | ResourceManager, NodeManager resources and shuffle service. |
 | [mapred-site.xml](../shared/conf/mapred-site.xml) | MapReduce framework and memory settings, job history. |
+| [HDFS exercise script](../shared/scripts/hdfs_basics.sh) | Deterministic test files, native CLI operations, replication and byte-for-byte verification. |
+| [DataNode readiness script](../shared/scripts/wait_hdfs.sh) | Waits for the NameNode to report the expected live DataNodes. |
 | [Worker entrypoint](../shared/scripts/hadoop_worker.sh) | Starts both worker daemons and manages their lifecycle. |
 | [Dataset generator](../shared/scripts/generate.py) | Reproducible CSV and Word Count inputs. |
 | [Capacity planning notebook](../shared/notebooks/00-capacity-planning.ipynb) | Storage and node-count calculations. |
 
 ## Quick learning path
 
-Run commands from this project directory:
+Run commands from this lab directory. Follow **Part A (HDFS Fundamentals)** during the filesystem lectures, and **Part B (YARN and MapReduce)** after introducing the execution architecture. They use the same persistent HDFS volumes; there is no second cluster.
 
 ```bash
-make demo
+make hdfs-up
+make hdfs-prepare
+make hdfs-report
+make hdfs-inspect
+make hdfs-replicate REPLICAS=3
+make hdfs-verify
 ```
 
-This starts Hadoop, generates and uploads the dataset, runs Word Count and Pi, and displays the application and block status. Follow the walkthrough below to execute the phases individually. Open the NameNode, ResourceManager and JobHistory interfaces once services are ready.
+Optional: follow the DataNode failure exercise in Part A, then recover the worker before moving on. For the execution lectures:
 
-## Step-by-step walkthrough
+```bash
+make yarn-up
+make seed COUNT=20000
+make blocks
+make wordcount
+make pi MAPPERS=4 POINTS=10000
+```
+
+`make hdfs-demo` runs the HDFS preparation, inspection, replication change and verification without a failure injection, ending with replication factor 2. `make demo` remains the original YARN/MapReduce scenario. To switch from a running YARN cluster to HDFS-only mode, first finish all jobs: `make hdfs-up` stops the ResourceManager and JobHistory Server and configures the workers to run only DataNodes.
+
+## Part A — HDFS Fundamentals
+
+### A1. Start HDFS without YARN
+
+```bash
+make hdfs-up
+make hdfs-report
+```
+
+Only the NameNode and three DataNodes are needed. Neither YARN nor JupyterLab is started by this target. It waits for three live DataNodes and for HDFS to leave safe mode automatically. Open the [NameNode Web UI](http://localhost:9870) and inspect the Overview and Datanodes sections. A live DataNode is one the NameNode considers available, not simply a running container.
+
+### A2. Use the native HDFS shell
+
+Open a shell in the NameNode container (the Hadoop client is installed there). From the **lab directory**, run:
+
+```bash
+docker compose -f ../shared/docker-compose.yml --profile hadoop exec namenode bash
+```
+
+The following commands run **inside the container**. The client uses `fs.defaultFS=hdfs://namenode:8020` from `core-site.xml`. The local temporary directory is not HDFS; paths passed to `hdfs dfs` are HDFS paths unless explicitly qualified otherwise.
+
+```bash
+export PATH=/opt/hadoop/bin:$PATH
+work=$(mktemp -d)
+printf 'big data big\ndata cloud\ncloud data data\n' > "$work/input.txt"
+hdfs dfs -mkdir -p /lab/ch7-hdfs-basics/manual
+hdfs dfs -put -f "$work/input.txt" /lab/ch7-hdfs-basics/manual/input.txt
+hdfs dfs -ls /lab/ch7-hdfs-basics/manual
+hdfs dfs -cat /lab/ch7-hdfs-basics/manual/input.txt
+hdfs dfs -get /lab/ch7-hdfs-basics/manual/input.txt "$work/download.txt"
+cmp "$work/input.txt" "$work/download.txt" && echo 'Identical bytes'
+hdfs dfs -du -v /lab/ch7-hdfs-basics/manual/input.txt
+hdfs dfs -rm /lab/ch7-hdfs-basics/manual/input.txt
+hdfs dfs -rmdir /lab/ch7-hdfs-basics/manual
+rm -rf "$work"
+exit
+```
+
+| Command | Concept to observe |
+| --- | --- |
+| `-mkdir`, `-ls` | Distributed filesystem namespace, managed by the NameNode. |
+| `-put` | Client uploads local bytes to HDFS; the NameNode returns block placement, and DataNodes store replicas. |
+| `-cat`, `-get` | Client obtains block locations from the NameNode and reads block data from DataNodes. |
+| `-du` | Logical bytes and accounted replicated space. |
+| `-rm`, `-rmdir` | Remove the demonstration file and empty directory. |
+
+The client is colocated with the NameNode in this lab, but the client and the NameNode are logically distinct processes. File bytes do not pass through the NameNode daemon. In the NameNode UI, use **Utilities → Browse the file system** (or the filesystem browser) before removing the file. Some links to container hostnames may not resolve in the host browser; the native CLI is authoritative for block locations.
+
+### A3. Make block splitting and placement visible
+
+From the lab directory (after exiting the container shell):
+
+```bash
+make hdfs-prepare
+make hdfs-inspect
+```
+
+The script creates two reproducible files in `/lab/ch7-hdfs-basics/` independently of FTGO and the notebook: `sample.txt` and `blocks.bin`. It overwrites only those two demonstration files. The binary file is exactly **3,407,872 bytes (3.25 MiB)**, with distinct markers at each logical block boundary. It is uploaded with a 1 MiB block size and replication factor 2. The script waits for two replicas per block and verifies the downloaded content.
+
+```mermaid
+flowchart LR
+  F[blocks.bin: 3.25 MiB] --> B0[Block 0: 1 MiB]
+  F --> B1[Block 1: 1 MiB]
+  F --> B2[Block 2: 1 MiB]
+  F --> B3[Block 3: 0.25 MiB]
+```
+
+This is the logical split, not a prediction of which DataNode receives which block. For actual placement, use the `fsck` output. The inspection target runs these native commands inside the NameNode container:
+
+```bash
+hdfs dfs -ls /lab/ch7-hdfs-basics
+hdfs dfs -stat 'bytes=%b block_size=%o target_replication=%r' /lab/ch7-hdfs-basics/blocks.bin
+hdfs dfs -du -v /lab/ch7-hdfs-basics/blocks.bin
+hdfs fsck /lab/ch7-hdfs-basics/blocks.bin -files -blocks -locations
+```
+
+Expected observations in a healthy cluster:
+
+| Quantity | Expected value |
+| --- | ---: |
+| Logical file size | 3,407,872 bytes |
+| Configured block size | 1,048,576 bytes |
+| Logical blocks | 4 (3 full, 1 partial) |
+| Target replicas per block | 2 |
+| Total block replicas | 8 |
+| Replicated space accounted by `du` | 6,815,744 bytes |
+
+Read the block IDs, lengths, number of live replicas and locations from `fsck`. The IDs and placement can vary. Replicas of a block are stored on different DataNodes; the lab does not simulate independent physical failure domains or multiple racks. The last block uses only its actual length, not an entire 1 MiB of padding. The `du` value is not a measurement of total DataNode disk overhead (e.g., checksum metadata).
+
+### A4. Change replication without changing the file
+
+```bash
+make hdfs-replicate REPLICAS=3
+make hdfs-verify
+```
+
+The target runs `hdfs dfs -setrep -w 3 /lab/ch7-hdfs-basics/blocks.bin`, then prints the file metadata, `du` and `fsck`. The `-w` flag waits for the requested replication, bounded by a timeout in this lab. Do this with all three DataNodes live.
+
+| Property of `blocks.bin` | Replication 2 | Replication 3 |
+| --- | ---: | ---: |
+| Logical bytes | 3,407,872 | 3,407,872 |
+| Logical blocks | 4 | 4 |
+| Block replicas after convergence | 8 | 12 |
+| Accounted replicated bytes | 6,815,744 | 10,223,616 |
+
+`make hdfs-verify` downloads the binary file to a temporary directory, compares it byte for byte with the deterministic original, and also checks the text file. Replication changes redundancy, not the logical content or block count. Only the binary file's replication is changed; the text file retains factor 2. `-stat` reports the desired replication factor, whereas `fsck` reports observed block locations and live replicas. Do not equate the two while replication is in progress.
+
+### A5. Stop one DataNode, read the data, recover
+
+Optional failure experiment: use the **HDFS-only mode** and do not run it during a YARN job. First complete A3. The failure target ensures three replicas of the binary file before stopping worker 1.
+
+```bash
+make hdfs-fail
+make hdfs-report
+make hdfs-inspect
+make hdfs-verify
+```
+
+`make hdfs-fail` stops `datanode1` and waits (up to five minutes) for the NameNode to report two live DataNodes. If detection times out, inspect `make hdfs-report` and recover the stopped worker before continuing. The binary file should remain readable with two live replicas per block, even though its target replication is still 3. The `fsck` report can show under-replication without missing blocks; the read comparison distinguishes availability from full redundancy. The NameNode cannot place a third distinct replica on only two live DataNodes. A running cluster may also re-replicate other files with target replication 2.
+
+Restore the stopped worker:
+
+```bash
+make hdfs-recover
+make hdfs-report
+make hdfs-inspect
+make hdfs-replicate REPLICAS=2
+```
+
+Recovery starts the same container, waits for three registered live DataNodes, waits for replication 3 of the binary file and verifies the bytes again. Finally, restore replication 2 if desired. Recovery may reuse the replicas on the returning worker; it does not necessarily require copying new blocks. The experiment demonstrates DataNode failure tolerance, not NameNode failover or disaster recovery. All containers share one physical host.
+
+### A6. Finish the HDFS exercise
+
+```bash
+make hdfs-cleanup
+make hdfs-down
+```
+
+`hdfs-cleanup` removes only `/lab/ch7-hdfs-basics/`, including any manual exercise files there. `hdfs-down` stops Hadoop services without deleting named volumes. If continuing immediately to Part B, cleanup and shutdown are optional: `make yarn-up` enables the NodeManagers, starts the ResourceManager and JobHistory Server, and reuses the same HDFS data. No formatting is required. Do not call `make hdfs-up` while YARN jobs are active.
+
+## Part B — YARN and MapReduce
 
 ### 1. Start the cluster and inspect resources
 
 ```bash
-make up
+make yarn-up
 make status
 ```
 
-`make up` waits for three live DataNodes, exits HDFS safe mode when ready, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications using the native Hadoop CLI output. The shared dataset generator prints the manifest as compact JSON, including the daily breakdown. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
+`make yarn-up` (alias of `make up`) waits for three live DataNodes, waits for HDFS to leave safe mode automatically, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications using the native Hadoop CLI output. The shared dataset generator prints the manifest as compact JSON, including the daily breakdown. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
 
 ### 2. Generate and upload data
 
@@ -157,7 +316,7 @@ Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), then run `notebo
 
 | Interface | What to inspect |
 | --- | --- |
-| [HDFS NameNode](http://localhost:9870) | Overview, capacity, live/dead DataNodes, file browser (`/data/ftgo/` and `/lab/ch7-wordcount/`). |
+| [HDFS NameNode](http://localhost:9870) | Overview, capacity, live/dead DataNodes, file browser (`/lab/ch7-hdfs-basics/`, `/data/ftgo/` and `/lab/ch7-wordcount/`). |
 | [YARN ResourceManager](http://localhost:8088) | Applications, scheduler, node list, allocated resources and application states. |
 | [MapReduce JobHistory](http://localhost:19888) | Completed jobs, maps/reduces, task attempts, counters, diagnostics. |
 | [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) | Run capacity-planning notebook. |
@@ -166,9 +325,9 @@ Some internal container-host links may not resolve in the host browser. Use the 
 
 ## Further experiments
 
-### Worker failure and recovery
+### Worker failure and recovery during YARN execution
 
-Run a longer job in one terminal:
+This is distinct from the HDFS-only experiment in Part A; start the full cluster first. Run a longer job in one terminal:
 
 ```bash
 make pi MAPPERS=12 POINTS=1000000
@@ -201,11 +360,13 @@ make test
 make down
 ```
 
-`make test` reruns Word Count and compares the actual HDFS output with the expected counts. `make down` stops Hadoop services and preserves named volumes. From the chapter directory, `make down` stops the entire shared infrastructure, including JupyterLab. `make reset` at chapter level deletes shared HDFS and S3 volumes; use it only when you intend to discard their data. Inspect service logs using `make -C .. logs`.
+For Part A, `make hdfs-verify` checks the prepared HDFS files without launching YARN; use `make hdfs-demo` to prepare them and exercise replication from scratch. For Part B, `make test` reruns Word Count and compares the actual HDFS output with the expected counts. `make down` stops Hadoop services and preserves named volumes. From the chapter directory, `make down` stops the entire shared infrastructure, including JupyterLab. `make reset` at chapter level deletes shared HDFS and S3 volumes; use it only when you intend to discard their data. Inspect service logs using `make -C .. logs`.
 
 ## References
 
 - [Apache Hadoop documentation](https://hadoop.apache.org/docs/r3.5.0/)
+- [Hadoop 3.5.0 File System Shell](https://hadoop.apache.org/docs/r3.5.0/hadoop-project-dist/hadoop-common/FileSystemShell.html)
+- [HDFS Commands Guide](https://hadoop.apache.org/docs/r3.5.0/hadoop-project-dist/hadoop-hdfs/HDFSCommands.html)
 - [HDFS architecture](https://hadoop.apache.org/docs/current/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html)
 - [YARN architecture](https://hadoop.apache.org/docs/current/hadoop-yarn/hadoop-yarn-site/YARN.html)
 
