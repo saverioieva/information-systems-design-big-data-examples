@@ -152,6 +152,57 @@ exit
 
 The client is colocated with the NameNode in this lab, but the client and the NameNode are logically distinct processes. File bytes do not pass through the NameNode daemon. In the NameNode UI, use **Utilities → Browse the file system** (or the filesystem browser) before removing the file. Some links to container hostnames may not resolve in the host browser; the native CLI is authoritative for block locations.
 
+#### Observe the HDFS write protocol
+
+Before moving to A3, open a new shell in the NameNode container using the same `docker compose exec` command above. Create a separate local test file of 3 MiB and upload it with client DEBUG logging enabled:
+
+```bash
+export PATH=/opt/hadoop/bin:$PATH
+work=$(mktemp -d)
+dd if=/dev/zero of="$work/trace.bin" bs=1M count=3
+hdfs dfs -mkdir -p /lab/ch7-hdfs-basics/manual
+HADOOP_ROOT_LOGGER=DEBUG,console hdfs dfs \
+    -Ddfs.blocksize=1048576 -Ddfs.replication=2 \
+    -put -f "$work/trace.bin" /lab/ch7-hdfs-basics/manual/trace.bin \
+    > "$work/hdfs-write.log" 2>&1
+```
+
+Check that the upload succeeds before continuing. Inspect the client log:
+
+```bash
+grep -Ei 'DataStreamer|DFSOutputStream|addBlock|pipeline|packet|ack' "$work/hdfs-write.log" | less
+```
+
+Look for block allocation, pipeline setup, packet transmission and acknowledgements. Exact messages and detail depend on the logging configuration and Hadoop version. If a particular event is not logged, its absence is not evidence that the protocol skipped it.
+
+The client requests block locations from the NameNode and sends packets to the first DataNode in each block's pipeline. That DataNode forwards packets to the next replica; application-level acknowledgements travel back along the pipeline to the client. The NameNode manages metadata, not file bytes. The client handles block splitting and pipeline recovery automatically.
+
+In a second terminal on the host, from the lab directory, observe the worker logs while repeating the upload:
+
+```bash
+docker compose -f ../shared/docker-compose.yml --profile hadoop \
+    logs -f datanode1 datanode2 datanode3
+```
+
+Stop following the logs with Ctrl+C. Default worker logging may show block-level events rather than individual packets.
+
+Back inside the NameNode container, inspect the final placement:
+
+```bash
+hdfs fsck /lab/ch7-hdfs-basics/manual/trace.bin -files -blocks -locations
+```
+
+Expect three logical blocks and six replicas in a healthy cluster. Compare the block IDs and DataNode locations with the client log. The pipeline can differ for each block. In the [NameNode filesystem browser](http://localhost:9870/explorer.html#/lab/ch7-hdfs-basics/manual), inspect `trace.bin` before cleanup. The browser and `fsck` show final metadata, not a live packet trace.
+
+When finished, remove the demonstration file and temporary local directory:
+
+```bash
+hdfs dfs -rm /lab/ch7-hdfs-basics/manual/trace.bin
+hdfs dfs -rmdir /lab/ch7-hdfs-basics/manual
+rm -rf "$work"
+exit
+```
+
 ### A3. Make block splitting and placement visible
 
 From the lab directory (after exiting the container shell):
