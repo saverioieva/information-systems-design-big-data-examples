@@ -286,6 +286,36 @@ Read the block IDs, lengths, number of live replicas and locations from `fsck`. 
 
 ### A4. Change replication without changing the file
 
+#### Default replication versus per-file replication
+
+The `dfs.replication` property in `hdfs-site.xml` specifies the default replication factor for newly created replicated files. In this lab the default is 2, even though three DataNodes are available. Changing the default does not retroactively change existing files. A client can override it at creation time with `-Ddfs.replication=3` before `-put`.
+
+The NameNode stores the desired replication factor in each file's metadata. Different files can therefore have different replication factors. To change an existing file, use `hdfs dfs -setrep` rather than uploading it again.
+
+**Manual experiment (optional).** In the NameNode container shell, after the write-protocol experiment in A2, inspect `trace.bin` and change its replication factor. Ensure all three DataNodes are live before using `-w`, which waits for replication to converge.
+
+```bash
+hdfs getconf -confKey dfs.replication
+hdfs dfs -stat 'target_replication=%r' /lab/ch7-hdfs-basics/manual/trace.bin
+hdfs fsck /lab/ch7-hdfs-basics/manual/trace.bin -files -blocks -locations
+
+hdfs dfs -setrep -w 3 /lab/ch7-hdfs-basics/manual/trace.bin
+hdfs fsck /lab/ch7-hdfs-basics/manual/trace.bin -files -blocks -locations
+```
+
+Compare the block IDs and locations before and after the change. The three logical blocks remain unchanged, while the number of live replicas increases from six to nine after convergence. The client does not resend the file: the NameNode schedules replication between DataNodes. During the original upload, by contrast, the client establishes the write pipeline.
+
+Restore the original replication factor:
+
+```bash
+hdfs dfs -setrep -w 2 /lab/ch7-hdfs-basics/manual/trace.bin
+hdfs fsck /lab/ch7-hdfs-basics/manual/trace.bin -files -blocks -locations
+```
+
+The NameNode schedules removal of excess replicas. The logical file content and block IDs remain unchanged. Exit the container shell before running the Make targets below.
+
+#### Automated experiment
+
 ```bash
 make hdfs-replicate REPLICAS=3
 make hdfs-verify
