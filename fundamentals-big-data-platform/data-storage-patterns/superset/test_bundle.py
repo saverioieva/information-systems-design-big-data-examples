@@ -1,5 +1,8 @@
 """Offline structural and semantic validation of the generated BI assets."""
 import json
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from uuid import UUID
 from zipfile import ZipFile
@@ -10,9 +13,14 @@ ROOT=Path(__file__).parent
 
 class BundleTest(TestCase):
     def setUp(self):
-        with ZipFile(ROOT/'ftgo-dashboard.zip') as z:
-            self.assertIsNone(z.testzip())
-            self.files={n.removeprefix('ftgo_dashboard/'):json.loads(z.read(n)) for n in z.namelist()}
+        # Exercise the same CLI as init.sh, with no prebuilt bundle required.
+        with TemporaryDirectory() as work:
+            output = Path(work) / 'ftgo-dashboard.zip'
+            subprocess.run([sys.executable, str(ROOT / 'build_dashboard.py'),
+                            '--output', str(output)], check=True)
+            with ZipFile(output) as z:
+                self.assertIsNone(z.testzip())
+                self.files={n.removeprefix('ftgo_dashboard/'):json.loads(z.read(n)) for n in z.namelist()}
         self.database=self.files['databases/FTGO_PostgreSQL.yaml']
         self.datasets={v['uuid']:v for k,v in self.files.items() if k.startswith('datasets/')}
         self.charts={v['uuid']:v for k,v in self.files.items() if k.startswith('charts/')}

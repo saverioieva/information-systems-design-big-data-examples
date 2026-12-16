@@ -5,8 +5,13 @@ DEMO_COUNT ?= 6
 OLAP_COUNT ?= 20000
 REPEATS ?= 5
 
-.PHONY: up generate ingest list-raw inspect-raw etl rebuild quality-report query-warehouse query-dimensions query-marts analysis compare layout benchmark ch-client status logs down reset test smoke demo
-up:
+.PHONY: up up-core demo-small bi-start generate ingest list-raw inspect-raw etl rebuild quality-report query-warehouse query-dimensions query-marts analysis compare layout benchmark ch-client status logs down reset test smoke demo
+# Default startup includes BI, but never changes the loaded snapshot.
+up: up-core
+	$(MAKE) bi-start
+
+# SQL-only learning path: do not start the BI services.
+up-core:
 	$(COMPOSE) up -d --wait seaweedfs postgres clickhouse adminer
 	$(MAKE) refresh-views
 	$(COMPOSE) build tools
@@ -35,9 +40,9 @@ ch-client:
 	$(COMPOSE) exec clickhouse clickhouse-client --user lab --password lab
 
 status:
-	$(COMPOSE) ps
+	$(COMPOSE) --profile bi ps
 logs:
-	$(COMPOSE) logs --tail=100
+	$(COMPOSE) --profile bi logs --tail=100
 down:
 	$(COMPOSE) --profile bi down
 reset:
@@ -53,8 +58,31 @@ smoke:
 	$(MAKE) olap-compare
 	$(MAKE) star-access-compare
 
+# Full demonstration: replace the synthetic snapshot, reconcile both warehouses,
+# then start BI and verify it against the loaded data. No volume deletion.
 demo:
-	$(MAKE) up
+	$(MAKE) up-core
+	@echo "=== 1. Data Lake and ETL: $(OLAP_COUNT) synthetic orders ==="
+	$(MAKE) olap-prepare
+	$(MAKE) list-raw
+	$(MAKE) inspect-raw
+	@echo "=== 2. Star schema and data marts ==="
+	$(MAKE) quality-report
+	$(MAKE) query-dimensions
+	$(MAKE) query-warehouse
+	$(MAKE) analysis
+	@echo "=== 3. Native OLAP and equivalent star/view access ==="
+	$(MAKE) olap-compare
+	$(MAKE) star-access-compare
+	@echo "=== 4. Superset dashboards ==="
+	$(MAKE) bi-start
+	$(MAKE) superset-smoke
+	@echo 'Demo ready: open http://localhost:8089/superset/dashboard/ftgo-analytics/'
+	@echo 'Business reporting: http://localhost:8089/superset/dashboard/ftgo-business-reporting/ (admin / admin)'
+
+# Preserve the original small, step-by-step classroom walkthrough.
+demo-small:
+	$(MAKE) up-core
 	$(MAKE) generate COUNT=$(DEMO_COUNT)
 	$(MAKE) ingest
 	@echo "=== 1. Data Lake: raw S3 objects ==="
@@ -82,13 +110,16 @@ olap-prepare:
 $(OLAP_TARGETS):
 	$(TOOLS) $@
 
-# Optional BI layer, using the existing PostgreSQL warehouse and a separate metadata DB.
-superset-up:
-	$(MAKE) up
+# BI is part of default startup. Keep the existing public target as an alias.
+superset-up: up
+
+# Internal phase: call only after up-core has prepared the warehouses.
+bi-start:
 	$(COMPOSE) exec -T postgres psql -v ON_ERROR_STOP=1 -U lab -d analytics < superset/warehouse-reader.sql
 	$(COMPOSE) --profile bi up -d --wait superset-meta
-	$(COMPOSE) --profile bi run --rm --no-deps --entrypoint /bin/bash superset /lab-bi/init.sh
-	$(COMPOSE) --profile bi up -d --wait superset
+	$(COMPOSE) --profile bi run --rm -T --no-deps --entrypoint /bin/bash superset /lab-bi/init.sh
+	# Refresh the web process after importing metadata; named volumes remain intact.
+	$(COMPOSE) --profile bi up -d --wait --no-deps --force-recreate superset
 	@echo 'Open http://localhost:8089/superset/dashboard/ftgo-analytics/ and http://localhost:8089/superset/dashboard/ftgo-business-reporting/ (admin / admin)'
 
 superset-smoke:

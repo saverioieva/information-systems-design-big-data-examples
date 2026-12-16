@@ -3,14 +3,16 @@ import json
 from collections import Counter
 from query_specs import QUERIES
 from superset.app import create_app
-from superset import db, security_manager
-from superset.models.dashboard import Dashboard
-from superset.models.core import Database
-from superset.models.sql_lab import SavedQuery
-from superset.connectors.sqla.models import SqlaTable
 import psycopg2
 
 with create_app().app_context():
+    # ORM models require the encryption extension initialized by create_app().
+    from superset import db, security_manager
+    from superset.models.dashboard import Dashboard
+    from superset.models.core import Database
+    from superset.models.sql_lab import SavedQuery
+    from superset.connectors.sqla.models import SqlaTable
+
     database = db.session.query(Database).filter_by(database_name='FTGO PostgreSQL').one()
     datasets = {(t.schema,t.table_name): t for t in db.session.query(SqlaTable).filter_by(database_id=database.id)}
     assert {('warehouse','orders'),('marts','sales'),('marts','delivery')} <= set(datasets)

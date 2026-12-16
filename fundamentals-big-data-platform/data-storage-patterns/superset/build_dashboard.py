@@ -1,4 +1,5 @@
 """Build both Superset v1 dashboard assets (JSON is valid YAML)."""
+import argparse
 import json
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -104,4 +105,7 @@ def build(path=ROOT / 'ftgo-dashboard.zip'):
             z.writestr('ftgo_dashboard/'+name,json.dumps(value,indent=2)+'\n')
 
 if __name__ == '__main__':
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT / 'ftgo-dashboard.zip',
+                        help='Destination ZIP (use a writable directory inside the container)')
+    build(parser.parse_args().output)

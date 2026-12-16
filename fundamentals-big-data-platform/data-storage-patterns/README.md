@@ -11,7 +11,7 @@ Standalone lab for [Chapter 7 — Big Data Platforms: Fundamentals and Architect
 - Design a star schema: grain, facts, measures, dimensions, keys and joins.
 - Distinguish logical dimensional modeling from physical row-oriented and column-oriented storage.
 - Compare analytical query results, storage statistics and query latency on the two engines.
-- Explore native SQL OLAP (slice, dice, roll-up, drill-down, pivot and cube); compare explicit star joins with an ordinary view and optionally visualize the warehouse in Superset.
+- Explore native SQL OLAP (slice, dice, roll-up, drill-down, pivot and cube); compare explicit star joins with an ordinary view and visualize the warehouse and marts in Superset.
 
 ## Architecture
 
@@ -59,8 +59,10 @@ This is ETL **relative to the warehouse targets**, even though source bytes are 
 | `postgres` | Row-oriented dimensional warehouse | Internal `postgres:5432` |
 | `clickhouse` | Column-oriented dimensional warehouse, 25.8 release line | Internal `clickhouse:8123`; host [SQL playground](http://localhost:8123/play) |
 | `adminer` | PostgreSQL GUI | [Adminer](http://localhost:8090) |
+| `superset-meta` | Separate PostgreSQL database for BI metadata | Internal `superset-meta:5432` |
+| `superset` | Dashboards, Explore and SQL Lab | [Superset](http://localhost:8089) |
 
-SeaweedFS uses the same version as the later object storage lab but its own Compose project and volume. The host S3 port is 8334, not the shared infrastructure's 8333. The four named volumes persist staged data, raw objects, PostgreSQL and ClickHouse independently. This is a local, single-node exercise, not a distributed warehouse or a production data lake with a catalog and governance.
+SeaweedFS uses the same version as the later object storage lab but its own Compose project and volume. The host S3 port is 8334, not the shared infrastructure's 8333. The five named volumes persist staged data, raw objects, PostgreSQL, ClickHouse and Superset metadata independently. This is a local, single-node exercise, not a distributed warehouse or a production data lake with a catalog and governance.
 
 ### Data Lake: object layout and source record structure
 
@@ -202,12 +204,22 @@ From `data-storage-patterns/`:
 make demo
 ```
 
-This starts the four services, builds the Python tools, generates six orders, uploads the raw JSONL, loads both warehouses, displays dimensions and facts, queries the marts and verifies the results. Expected: **9 raw records, 6 accepted orders, 1 invalid order, 1 duplicate and 1 non-order record**. Both warehouses contain 6 facts, 5 dates, 3 restaurants and 6 customers. Total revenue is **7500 cents**. A first run requires image downloads. The demo replaces the current synthetic raw object and warehouse snapshots, so use only disposable lab data.
+This runs the complete demonstration: starts the storage services, builds the Python tools, generates 20,000 orders using the OLAP profile, uploads raw JSONL to S3, loads both warehouses, verifies facts and marts, compares native OLAP and direct/view access, generates the Superset import bundle, initializes BI and runs the integration smoke check. The default snapshot has 20,003 raw records and 25,999,700 revenue cents. After success, open [Multidimensional Analysis](http://localhost:8089/superset/dashboard/ftgo-analytics/) or [Business Reporting](http://localhost:8089/superset/dashboard/ftgo-business-reporting/) (admin / admin). Use `make demo OLAP_COUNT=50000` for a larger snapshot (up to 100,000 orders).
+
+For the original small walkthrough without starting BI, run:
+
+```bash
+make demo-small
+```
+
+This starts the four core services, builds the Python tools, generates six orders, uploads the raw JSONL, loads both warehouses, displays dimensions and facts, queries the marts and verifies the results. Expected: **9 raw records, 6 accepted orders, 1 invalid order, 1 duplicate and 1 non-order record**. Both warehouses contain 6 facts, 5 dates, 3 restaurants and 6 customers. Total revenue is **7500 cents**. A first run requires image downloads. Both demos replace the current synthetic raw object and warehouse snapshots, so use only disposable lab data. They do not delete volumes. `make up` alone starts the complete stack without changing the data; `make up-core` starts only the core services (it does not stop BI if it is already running).
 
 ## 1. Generate source data
 
+For a staged SQL-only walkthrough, use:
+
 ```bash
-make up
+make up-core
 make status
 make generate COUNT=6
 ```
@@ -440,7 +452,7 @@ make test
 make smoke
 ```
 
-Rebuilding replaces both curated snapshots rather than appending duplicates. `make test` executes pure Python and mocked-interface unit tests; `make smoke` requires the running services, replaces the current snapshots with 100 orders and verifies real S3, both warehouses and marts. The smoke check compares all dimension/fact rows, all view results and the expected counts and revenue, then runs the six native OLAP comparisons. Superset remains optional.
+Rebuilding replaces both curated snapshots rather than appending duplicates. `make test` executes pure Python and mocked-interface unit tests; `make smoke` requires the running services, replaces the current snapshots with 100 orders and verifies real S3, both warehouses and marts. The smoke check compares all dimension/fact rows, all view results and the expected counts and revenue, then runs the six native OLAP comparisons. Superset is not required for these checks; use `make up-core` for SQL-only work.
 
 ```bash
 make down   # retain all current volumes
@@ -455,7 +467,7 @@ The new version uses new volumes for the staging area and PostgreSQL star schema
 
 **OLAP (Online Analytical Processing)** explores measures across business dimensions. The warehouse already has the required facts and dimensions: order count (`COUNT(*)`), revenue (`SUM(amount_cents)`) and delivery duration; time (`dim_date`), restaurant/cuisine (`dim_restaurant`) and customer segment (`dim_customer`). A **logical cube** organizes a measure by combinations of dimension values. It is not necessarily a separate stored object.
 
-For the live OLAP and BI demonstration, load the larger deterministic profile. Run after `make up` (or after the introductory `make demo`):
+For the live OLAP and BI demonstration, load the larger deterministic profile. Run after `make up-core` (or after the introductory `make demo-small`). If `make demo` already loaded the OLAP snapshot, skip this preparation:
 
 ```bash
 make olap-prepare                       # 20,000 accepted orders by default
@@ -554,17 +566,15 @@ The metadata database stores dashboard/chart configuration, saved queries and us
 
 ### 9.1 Launch the prepared dashboards
 
-From this lab directory, run the following for the default 20,000-order snapshot:
+From this lab directory, use the complete one-command demonstration for the default 20,000-order snapshot:
 
 ```bash
-make up
-make olap-prepare
-make olap-compare
-make superset-up
-make superset-smoke
+make demo
 ```
 
-If the warehouse is already populated, skip preparation. `olap-prepare` replaces the current lake object and both warehouse snapshots. Superset does not start during the normal `make up` or `make demo` path.
+If the warehouse is already populated, use `make up` (or its existing alias `make superset-up`) to start all services and initialize BI without regenerating or loading data. Then run `make superset-smoke` to verify the existing nonempty snapshot. On an empty warehouse, `make up` makes the dashboards available but they have no order data yet.
+
+For a staged SQL-first lesson, use `make up-core`, `make olap-prepare`, `make olap-compare`, `make superset-up`, and `make superset-smoke`. `olap-prepare` and `demo` replace the current lake object and both warehouse snapshots; ordinary startup does not.
 
 Sign in with **admin / admin** (local classroom account only):
 
@@ -573,7 +583,7 @@ Sign in with **admin / admin** (local classroom account only):
 | FTGO Multidimensional Analysis | [Open](http://localhost:8089/superset/dashboard/ftgo-analytics/) | `warehouse.orders` |
 | FTGO Business Reporting | [Open](http://localhost:8089/superset/dashboard/ftgo-business-reporting/) | `marts.sales`, `marts.delivery` |
 
-The existing `apache/superset:6.0.0-dev` image, separate PostgreSQL metadata service and `bi` Compose profile are retained. Initialization upgrades the metadata database, creates the administrator if absent, imports [the prepared dashboard bundle](superset/ftgo-dashboard.zip), registers six saved queries, and starts the web server. The bundle is generated by [build_dashboard.py](superset/build_dashboard.py). Stable UUIDs preserve the original dashboard URL and four existing charts; reimport updates the provided dashboard definition, so export any custom classroom edits before re-running initialization. No Superset example datasets are loaded.
+The existing `apache/superset:6.0.0-dev` image, separate PostgreSQL metadata service and `bi` Compose profile are retained. Initialization upgrades the metadata database, creates the administrator if absent, imports a dashboard bundle generated from [build_dashboard.py](superset/build_dashboard.py), registers six saved queries, and starts the web server. The initialization script creates the ZIP in a writable temporary directory inside the container and removes it on exit. The `/lab-bi` source mount remains read-only. No prebuilt ZIP or host Python is required. To check the bundle offline with Python, run `python3 superset/test_bundle.py` from this lab directory. Stable UUIDs preserve the original dashboard URL and four existing charts; reimport updates the provided dashboard definition, so export any custom classroom edits before re-running initialization. No Superset example datasets are loaded.
 
 ### 9.2 FTGO Multidimensional Analysis — warehouse exploration
 
@@ -695,7 +705,7 @@ make star-access-explain
 
 The first command compares every row, including counts and revenue, for the explicit joins and the view in PostgreSQL and ClickHouse. It checks reconciliation with the original fact table. The second runs `EXPLAIN` for both access paths on each engine. Inspect table scans, joins and grouping/aggregation; the view may disappear as a named relation in the plan because the optimizer sees the underlying query. PostgreSQL and ClickHouse use different operators and cost models, and may choose different plans. Plain `EXPLAIN` does not measure runtime; it is not a speedup benchmark. The existing `make benchmark` remains a separate experiment.
 
-For an existing installation, `make up` now reapplies the shared view definitions in both engines before building the tools image. This updates the view without truncating the tables. `make refresh-views` applies only the view definitions when the databases are already running. No volume deletion is required. Re-run `make superset-up` to grant the read-only access and import the updated calendar fields; export custom BI edits before reimporting.
+For an existing installation, `make up` now reapplies the shared view definitions in both engines before building the tools image. This updates the view without truncating the tables. `make refresh-views` applies only the view definitions when the databases are already running. No volume deletion is required. The default `make up` (or `make superset-up`) also grants the read-only access and imports the updated calendar fields. Export custom BI edits before reimporting.
 
 #### D. Repeat in Superset SQL Lab
 
@@ -721,10 +731,10 @@ Then use Explore on `warehouse.orders` to reproduce the first analysis: select `
 ```bash
 make superset-logs
 make superset-down  # stop only BI; preserve metadata and warehouse volumes
-make down           # stop the whole lab, including optional BI services
+make down           # stop the whole lab, including BI services
 ```
 
-The optional BI profile requires additional memory and image download space. Use only localhost and disposable classroom credentials. `make reset` deletes all this lab's volumes, including dashboard metadata. This is not a production deployment.
+The BI profile is enabled by the default Make startup and requires additional memory and image download space. Use `make up-core` to start the SQL-only stack on a constrained host. Use only localhost and disposable classroom credentials. `make reset` deletes all this lab's volumes, including dashboard metadata. This is not a production deployment.
 
 ### OLAP and BI references
 

@@ -1,11 +1,13 @@
 """Register six read-only saved queries for the classroom admin (idempotent)."""
 from superset.app import create_app
-from superset import db, security_manager
-from superset.models.core import Database
-from superset.models.sql_lab import SavedQuery
 from query_specs import QUERIES
 
 with create_app().app_context():
+    # ORM models require the encryption extension initialized by create_app().
+    from superset import db, security_manager
+    from superset.models.core import Database
+    from superset.models.sql_lab import SavedQuery
+
     admin = security_manager.find_user(username='admin')
     database = db.session.query(Database).filter_by(database_name='FTGO PostgreSQL').one()
     for label, (path, description) in QUERIES.items():
