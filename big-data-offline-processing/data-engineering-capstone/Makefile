@@ -1,11 +1,11 @@
 .PHONY: up seed test notebook down
 up:
-	$(MAKE) -C .. spark-s3-up
+	$(MAKE) -C ../shared spark-s3-up
 seed:
-	$(MAKE) -C .. seed-s3
+	$(MAKE) -C ../shared seed-s3
 test:
-	$(MAKE) -C .. smoke-spark-s3
+	$(MAKE) -C ../shared smoke-spark-s3
 notebook:
-	$(MAKE) -C .. run-notebook NOTEBOOK=10-data-engineering-capstone.ipynb
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=11-data-engineering-capstone.ipynb
 down:
-	$(MAKE) -C .. down
+	$(MAKE) -C ../shared down

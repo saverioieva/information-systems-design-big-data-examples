@@ -1,11 +1,11 @@
 .PHONY: up seed test notebook down
 up:
-	$(MAKE) -C .. iceberg-up
+	$(MAKE) -C ../shared iceberg-up
 seed:
-	$(MAKE) -C .. seed-s3
+	$(MAKE) -C ../shared seed-s3
 test:
-	$(MAKE) -C .. smoke-iceberg
+	$(MAKE) -C ../shared smoke-iceberg
 notebook:
-	$(MAKE) -C .. run-notebook NOTEBOOK=09-iceberg-lakehouse.ipynb
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=10-iceberg-lakehouse.ipynb
 down:
-	$(MAKE) -C .. down
+	$(MAKE) -C ../shared down

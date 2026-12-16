@@ -2,7 +2,7 @@
 
 Part of [Chapter 8 — Distributed Data Processing and Analytics](../README.md). Run commands from this lab directory unless otherwise indicated.
 
-This optional extension uses Iceberg 1.12.0 with Spark 4.1.0. It illustrates the distinction between **Parquet file format** and **Iceberg table format**. The design uses Spark + HadoopFileIO (S3A) + PostgreSQL-backed JDBC catalog; REST catalog and Trino were deliberately left out to reduce service and version complexity.
+This optional extension uses Iceberg 1.12.0 with Spark 4.1.0. It illustrates the distinction between **Parquet file format** and **Iceberg table format**. Spark accesses S3 storage through HadoopFileIO (S3A) and uses a PostgreSQL-backed JDBC catalog.
 
 ## Quick learning path
 
@@ -12,7 +12,7 @@ make seed
 make test
 ```
 
-Open [09-iceberg-lakehouse.ipynb](../notebooks/09-iceberg-lakehouse.ipynb) in [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) using a **fresh kernel**. Spark extensions and catalog must be set before the SparkSession starts. `make notebook` executes it headlessly.
+Open [10-iceberg-lakehouse.ipynb](notebooks/10-iceberg-lakehouse.ipynb) in [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) using a **fresh kernel**. Spark extensions and catalog must be set before the SparkSession starts. `make notebook` executes it headlessly.
 
 ## Architecture
 
@@ -33,6 +33,4 @@ flowchart LR
 
 ## Testing and cleanup
 
-`make test` creates a separate `lake.ftgo.smoke` table, checks current and previous exact totals, then stops the Spark session. `make down` keeps catalog and object volumes; `make -C .. reset` destroys all shared chapter volumes, including HDFS, S3 and PostgreSQL; use only for deliberate cleanup. Single-host demo; no claim of production concurrency, cross-engine interoperability or high availability. Integration needs local Docker verification.
-
-See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.
+`make test` creates a separate `lake.ftgo.smoke` table, checks current and previous exact totals, then stops the Spark session. `make down` keeps catalog and object volumes; `make -C ../shared reset` destroys all shared chapter volumes, including HDFS, S3 and PostgreSQL; use only for deliberate cleanup.

@@ -13,7 +13,7 @@ make test
 # optional headless execution: make notebook
 ```
 
-Run [10-data-engineering-capstone.ipynb](../notebooks/10-data-engineering-capstone.ipynb) interactively in [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), using a fresh kernel. Alternatively, `make notebook` executes it headlessly.
+Run [11-data-engineering-capstone.ipynb](notebooks/11-data-engineering-capstone.ipynb) interactively in [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), using a fresh kernel. Alternatively, `make notebook` executes it headlessly.
 
 ## Architecture
 
@@ -26,4 +26,4 @@ flowchart LR
 
 ## Complete walkthrough
 
-Read raw orders, reject invalid identifiers/amounts, deduplicate, create restaurant/day features (delivered count, revenue and mean delivery time), persist to `s3a://curated/features/`, and chart a bounded daily summary. The synthetic source is clean by default, so deliberately inject invalid/duplicate records as an exercise. Discuss chronological splits and prediction-time data leakage; do not train a model or claim the features are valid predictors without defining the prediction task. `make test` checks the underlying Spark/S3 path; the notebook executes the complete feature pipeline. End the Spark session and shut down the kernel. `make down` stops the shared stack and preserves data. See the [chapter validation notes](../VALIDATION.md) for checks still required on a Docker host.
+Read raw orders, reject invalid identifiers/amounts, deduplicate, create restaurant/day features (delivered count, revenue and mean delivery time), persist to `s3a://curated/features/`, and chart a bounded daily summary. The synthetic source is clean by default, so deliberately inject invalid/duplicate records as an exercise. Discuss chronological splits and prediction-time data leakage; do not train a model or claim the features are valid predictors without defining the prediction task. `make test` checks the underlying Spark/S3 path; the notebook executes the complete feature pipeline. End the Spark session and shut down the kernel. `make down` stops the shared stack and preserves data.

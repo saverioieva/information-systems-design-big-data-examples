@@ -1,13 +1,13 @@
 .PHONY: up seed test notebook notebook-execution down
 up:
-	$(MAKE) -C .. spark-hdfs-up
+	$(MAKE) -C ../shared spark-hdfs-up
 seed:
-	$(MAKE) -C .. seed-hdfs
+	$(MAKE) -C ../shared seed-hdfs
 test:
-	$(MAKE) -C .. smoke-spark-hdfs
+	$(MAKE) -C ../shared smoke-spark-hdfs
 notebook:
-	$(MAKE) -C .. run-notebook NOTEBOOK=03-spark-rdd.ipynb
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=03-spark-rdd.ipynb
 notebook-execution:
-	$(MAKE) -C .. run-notebook NOTEBOOK=04-spark-execution.ipynb
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=04-spark-execution.ipynb
 down:
-	$(MAKE) -C .. down
+	$(MAKE) -C ../shared down

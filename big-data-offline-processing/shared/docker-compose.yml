@@ -254,6 +254,12 @@ services:
     environment: *id003
     volumes:
     - ./:/workspace
+    - ../hive-hdfs-warehouse:/workspace/hive-hdfs-warehouse
+    - ../hive-spark-shared-catalog:/workspace/hive-spark-shared-catalog
+    - ../spark-rdd-fundamentals:/workspace/spark-rdd-fundamentals
+    - ../spark-dataframes-sql:/workspace/spark-dataframes-sql
+    - ../spark-iceberg-lakehouse:/workspace/spark-iceberg-lakehouse
+    - ../data-engineering-capstone:/workspace/data-engineering-capstone
     - ./conf:/conf:ro
     profiles:
     - notebook

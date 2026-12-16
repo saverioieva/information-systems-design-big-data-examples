@@ -1,23 +1,16 @@
 .PHONY: up seed setup formats test notebook down
 up:
-	$(MAKE) -C .. hive-up
+	$(MAKE) -C ../shared hive-up
 seed:
-	$(MAKE) -C .. seed-hdfs
+	$(MAKE) -C ../shared seed-hdfs
 setup:
-	$(MAKE) -C .. hive-setup
+	$(MAKE) -C ../shared hive-setup
 formats:
-	$(MAKE) -C .. hive-formats
+	$(MAKE) -C ../shared hive-formats
 test:
-	$(MAKE) -C .. smoke-hive
+	$(MAKE) -C ../shared smoke-hive
 notebook:
-	$(MAKE) -C .. run-notebook NOTEBOOK=01-hive-fundamentals.ipynb
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=01-hive-fundamentals.ipynb
 down:
-	$(MAKE) -C .. hive-down
+	$(MAKE) -C ../shared hive-down
 
-.PHONY: up-shared test-shared notebook-shared
-up-shared:
-	$(MAKE) -C .. hive-spark-up
-test-shared:
-	$(MAKE) -C .. smoke-hive-spark
-notebook-shared:
-	$(MAKE) -C .. run-notebook NOTEBOOK=11-hive-spark-interoperability.ipynb

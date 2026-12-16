@@ -65,8 +65,10 @@ run-job:
 	$(PY) -m scripts.compute_job
 inspect-storage:
 	$(PY) -m scripts.s3_tools inspect
+NOTEBOOK_PATH = $(wildcard ../*/notebooks/$(NOTEBOOK))
 run-notebook:
-	$(COMPOSE) exec -T jupyter jupyter nbconvert --to notebook --execute /workspace/notebooks/$(NOTEBOOK) --output-dir=/tmp --ExecutePreprocessor.timeout=1200
+	@test "$(words $(NOTEBOOK_PATH))" = 1 || { echo "Expected exactly one notebook named $(NOTEBOOK)" >&2; exit 1; }
+	$(COMPOSE) exec -T jupyter jupyter nbconvert --to notebook --execute /workspace/$(patsubst ../%,%,$(NOTEBOOK_PATH)) --output-dir=/tmp --ExecutePreprocessor.timeout=1200
 smoke-hadoop: wordcount
 	$(HADOOP) bash -ec 'diff -u <(printf "big\t2\ncloud\t2\ndata\t4\n") <(/opt/hadoop/bin/hdfs dfs -cat /lab/offline-wordcount/part-r-00000)'
 smoke-s3:

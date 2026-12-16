@@ -18,7 +18,7 @@ make seed-s3 COUNT=20000
 make test-s3
 ```
 
-Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab). Run [05-spark-dataframes](../notebooks/05-spark-dataframes.ipynb), [06-spark-sql](../notebooks/06-spark-sql.ipynb), [07-spark-optimization](../notebooks/07-spark-optimization.ipynb), and [08-spark-hdfs-s3](../notebooks/08-spark-hdfs-s3.ipynb). Stop each Spark session and shut down its kernel before starting the next. Only notebook 08 requires both storage services. For headless execution use `make -C .. run-notebook NOTEBOOK=06-spark-sql.ipynb` etc.
+Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) and navigate to `spark-dataframes-sql/notebooks/`. Run [05-spark-dataframes](notebooks/05-spark-dataframes.ipynb), [06-spark-sql](notebooks/06-spark-sql.ipynb), [07-spark-optimization](notebooks/07-spark-optimization.ipynb), and [08-spark-hdfs-s3](notebooks/08-spark-hdfs-s3.ipynb). Stop each Spark session and shut down its kernel before starting the next. Only notebook 08 requires both storage services. For headless execution use `make -C ../shared run-notebook NOTEBOOK=06-spark-sql.ipynb` etc.
 
 ## Architecture
 
@@ -36,11 +36,9 @@ flowchart LR
 1. Read headered CSV with explicit schema. Compare row count, delivered revenue and data types. Write/reload partitioned Parquet and JSON. Examine permissive parsing of malformed values.
 2. Run the same JOIN and GROUP BY as Hive, now using Spark SQL and DataFrame API; compare exact results and query plans. Temporary views are session-scoped, not Hive Metastore-managed tables.
 3. Inspect `PartitionFilters`, `PushedFilters` and `ReadSchema` in `explain("formatted")`; compare CSV with partitioned Parquet, use HDFS `du` to inspect sizes and the Spark UI for scan/shuffle metrics. Force a broadcast join and compare the plan. No fixed speedup is promised.
-4. Read the identical CSV dataset from HDFS and S3A. Verify the per-restaurant totals match and write Parquet to S3. Note that `s3a://` uses an S3-compatible endpoint, not a local filesystem. Spark 4.1.0's Hadoop client is 3.4.2, and the matching AWS jars are installed at build time.
+4. Read the identical CSV dataset from HDFS and S3A. Verify the per-restaurant totals match and write Parquet to S3. Note that `s3a://` uses an S3-compatible endpoint, not a local filesystem.
 5. Use Pandas only on a bounded aggregation (`limit(10).toPandas()`), and discuss the driver-memory boundary. Do not collect full large datasets.
 
 ## Testing and cleanup
 
-`make test` validates HDFS input, Word Count, exact revenue and partitioned Parquet round-trip; `make test-s3` does the same for S3. `make down` keeps data. Notebook outputs use dedicated lab-owned paths and are overwritten on reruns. This is not a production performance or S3 committer comparison.
-
-See [chapter validation notes](../VALIDATION.md) for completed static/unit checks and integration checks still required on a Docker host.
+`make test` validates HDFS input, Word Count, exact revenue and partitioned Parquet round-trip; `make test-s3` does the same for S3. `make down` keeps data. Notebook outputs use dedicated lab-owned paths and are overwritten on reruns.
