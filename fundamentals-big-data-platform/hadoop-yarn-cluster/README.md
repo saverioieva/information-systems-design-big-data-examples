@@ -374,7 +374,7 @@ make yarn-up
 make status
 ```
 
-`make yarn-up` (alias of `make up`) waits for three live DataNodes, waits for HDFS to leave safe mode automatically, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications using the native Hadoop CLI output. The shared dataset generator prints the manifest as compact JSON, including the daily breakdown. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
+`make yarn-up` (alias of `make up`) waits for three live DataNodes, waits for HDFS to leave safe mode automatically, waits for three running NodeManagers and starts the JobHistory Server. `make status` lists YARN nodes and applications using the native Hadoop CLI output. Observe the three `RUNNING` NodeManagers. Each advertises 2 vcores and 2048 MB of memory, as configured in `yarn-site.xml`.
 
 ### 2. Generate and upload data
 
@@ -383,7 +383,7 @@ make seed COUNT=20000
 make blocks
 ```
 
-The generator creates four CSV order partitions, a restaurant table, a document and a log, then uploads them to `/data/ftgo/`. `make blocks` uses `hdfs fsck` to display the order files, block IDs, replication and block locations. Expect two replicas per block when the cluster is healthy. Block IDs and exact placement vary.
+`make seed` automatically starts the shared Jupyter service to run the Python dataset generator; opening the notebook interface is not required. The generator creates four CSV order partitions, a restaurant table, a document and a log, then uploads them to `/data/ftgo/`. `make blocks` uses `hdfs fsck` to display the order files, block IDs, replication and block locations. Expect two replicas per block when the cluster is healthy. Block IDs and exact placement vary.
 
 Inspect the input document from the Hadoop CLI:
 
@@ -425,13 +425,13 @@ make pi MAPPERS=4 POINTS=10000
 
 The Hadoop example uses a deterministic quasi-Monte Carlo sequence to sample points in a unit square and estimates Pi from the ratio of points inside a quarter circle. The first argument selects the number of map tasks; the second controls samples per mapper. Here the total is 40,000 samples. The printed estimate should be near Pi; it is not an exact result. Compare with `make pi MAPPERS=2 POINTS=1000` and observe task counts, elapsed time and estimates in JobHistory. More samples do not guarantee monotonic improvement in every run.
 
-### 5. Explore capacity planning
+## Optional — HDFS capacity planning
 
 ```bash
 make notebook
 ```
 
-Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), then run `notebooks/00-capacity-planning.ipynb`. The example uses 400 TB raw data, retained compression fraction 0.6, replication 3, 10% annual growth, a three-year horizon, 25% temporary-space allowance and 20% reserve. It computes 1,597.2 TB and 40 nodes with 40 TB usable capacity each. At year zero, the model requires 30 nodes. This is a storage-capacity estimate, not a complete hardware sizing model.
+Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) and select `notebooks/00-capacity-planning.ipynb` in the file browser. This optional theoretical exercise is independent of the running Hadoop cluster. It does not create DataNodes or allocate storage. See the notebook for the model, assumptions and calculations.
 
 ## Graphical interfaces
 
@@ -440,7 +440,7 @@ Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), then run `notebo
 | [HDFS NameNode](http://localhost:9870) | Overview, capacity, live/dead DataNodes, file browser (`/lab/ch7-hdfs-basics/`, `/data/ftgo/` and `/lab/ch7-wordcount/`). |
 | [YARN ResourceManager](http://localhost:8088) | Applications, scheduler, node list, allocated resources and application states. |
 | [MapReduce JobHistory](http://localhost:19888) | Completed jobs, maps/reduces, task attempts, counters, diagnostics. |
-| [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) | Run capacity-planning notebook. |
+| [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) | Optional capacity-planning exercise; also hosts the dataset generator. |
 
 Some internal container-host links may not resolve in the host browser. Use the exposed overview pages and the CLI for detailed diagnostics.
 
