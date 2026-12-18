@@ -1,6 +1,10 @@
 <?xml version="1.0"?>
 <configuration>
   <property>
+    <name>mapreduce.jobhistory.bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+  <property>
     <name>mapreduce.framework.name</name>
     <value>yarn</value>
   </property>
