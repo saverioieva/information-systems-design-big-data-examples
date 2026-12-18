@@ -41,6 +41,10 @@
     <value>none</value>
   </property>
   <property>
+    <name>hive.compute.query.using.stats</name>
+    <value>false</value>
+  </property>
+  <property>
     <name>hive.stats.autogather</name>
     <value>false</value>
   </property>

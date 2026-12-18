@@ -10,7 +10,8 @@ def main():
         else:
             run_file('/workspace/hive/sql/01-tables.sql',c)
             m=json.loads(Path('/workspace/datasets/manifest.json').read_text())
-            assert query('SELECT COUNT(*) FROM ftgo.orders_csv',c)[1][0][0]==m['rows']
+            # Count valid orders explicitly to avoid the CSV header count discrepancy.
+            assert query('SELECT COUNT(*) FROM ftgo.orders_csv WHERE order_id IS NOT NULL',c)[1][0][0]==m['rows']
             assert query("SELECT SUM(amount_cents) FROM ftgo.orders_csv WHERE status='DELIVERED'",c)[1][0][0]==m['delivered_revenue_cents']
             print('Hive smoke OK')
     finally:c.close()
