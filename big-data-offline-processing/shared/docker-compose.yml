@@ -305,7 +305,7 @@ services:
       retries: 30
   metastore:
     image: bigdata-course-hive:4.1.0
-    build: &id005
+    build:
       context: ./hive
     platform: linux/amd64
     profiles: &id006
@@ -334,7 +334,6 @@ services:
       retries: 60
   hiveserver2:
     image: bigdata-course-hive:4.1.0
-    build: *id005
     platform: linux/amd64
     profiles: *id006
     volumes:

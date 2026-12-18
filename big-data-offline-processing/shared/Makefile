@@ -86,7 +86,8 @@ reset:
 
 .PHONY: hive-up hive-down hive-setup hive-formats smoke-hive spark-hdfs-up spark-s3-up smoke-spark-hdfs smoke-spark-s3 iceberg-up smoke-iceberg
 hive-up: hadoop-up notebook
-	$(COMPOSE) up -d --build --wait postgres metastore hiveserver2
+	$(COMPOSE) build metastore
+	$(COMPOSE) up -d --no-build --wait postgres metastore hiveserver2
 	$(PY) -m scripts.hive_client
 hive-down:
 	$(COMPOSE) stop hiveserver2 metastore postgres
