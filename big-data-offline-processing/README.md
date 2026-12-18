@@ -1,12 +1,13 @@
 # Distributed Data Processing and Analytics
 
-Chapter 8 of **Information Systems Design and Big Data** (A.Y. 2026/27). Hands-on HiveQL and PySpark on real distributed services, with JupyterLab as the unified notebook environment. The six guided labs use a shared Compose stack and the same deterministic FTGO dataset. Each lab has its own entry-point Makefile; start only the required services. Complete [Chapter 7](../fundamentals-big-data-platform/README.md) first.
+Chapter 8 of **Information Systems Design and Big Data** (A.Y. 2026/27). Hands-on HiveQL and PySpark on real distributed services, with JupyterLab as the unified notebook environment. The seven guided labs use a shared Compose stack and the same deterministic FTGO dataset. Each lab has its own entry-point Makefile; start only the required services. Complete [Chapter 7](../fundamentals-big-data-platform/README.md) first.
 
 ## What this chapter demonstrates
 
 | Lab | Learning objectives | Slide alignment |
 |---|---|---|
 | [Apache Hive on HDFS](hive-hdfs-warehouse/) | HiveQL, remote metastore, external/managed tables, partitions, buckets, file formats | 2–10 |
+| [Apache Hive on Object Storage](hive-object-storage/) | HiveQL on S3A, external CSV, partitioned ORC/Parquet, HDFS/S3 comparison | Extension to 2–10 |
 | [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | RDDs, transformations/actions, jobs, stages, shuffle, cache, shared variables | 11–42 |
 | [Spark DataFrames and SQL](spark-dataframes-sql/) | schemas, CSV/JSON/Parquet, Spark SQL, joins, plans, HDFS/S3 | 43–51 |
 | [Hive and Spark Shared Catalog](hive-spark-shared-catalog/) | bidirectional catalog and Parquet interoperability | 52 (optional) |
@@ -27,6 +28,19 @@ make smoke-hive
 # open JupyterLab, run notebooks 01 and 02
 make hive-down
 ```
+
+### 1b. Hive with Object Storage
+
+```bash
+make hive-s3-up
+make hive-s3-seed COUNT=20000
+make smoke-hive-s3
+# run notebooks 12 and 13
+make down
+```
+
+See the [Hive object storage lab](hive-object-storage/README.md). HDFS remains
+available for YARN staging and comparison; table data is accessed through S3A.
 
 ### 2. Spark with HDFS
 
@@ -97,6 +111,8 @@ flowchart LR
   HMS --> PG[(PostgreSQL)]
   HS --> Y[YARN / MapReduce]
   Y --> H[(HDFS)]
+  Y --> O[(S3-compatible SeaweedFS)]
+  HS --> O
   J -->|PySpark driver| SP[Spark Master / workers]
   SP --> H
   SP --> O[(S3-compatible SeaweedFS)]
@@ -133,7 +149,7 @@ Run shared Make targets from `shared/`.
 
 ## Testing and clean up
 
-`make smoke-hive`, `make smoke-hive-spark`, `make smoke-spark-hdfs`, `make smoke-spark-s3`, and `make smoke-iceberg` exercise real services when Docker is available. `make logs`, `make status` and the UIs help diagnose startup and query failures. `make down` keeps shared volumes; **`make reset` deletes HDFS, S3 and PostgreSQL volumes**. 
+`make smoke-hive`, `make smoke-hive-s3`, `make smoke-hive-spark`, `make smoke-spark-hdfs`, `make smoke-spark-s3`, and `make smoke-iceberg` exercise real services when Docker is available. `make logs`, `make status` and the UIs help diagnose startup and query failures. `make down` keeps shared volumes; **`make reset` deletes HDFS, S3 and PostgreSQL volumes**.
 
 ## References
 

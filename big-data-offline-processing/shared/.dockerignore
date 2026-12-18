@@ -1,0 +1,6 @@
+**
+!hadoop/
+!hadoop/install-s3a.sh
+!hadoop/Dockerfile
+!hive/
+!hive/Dockerfile

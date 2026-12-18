@@ -11,7 +11,8 @@ NOTEBOOK ?= 01-hive-fundamentals.ipynb
 notebook:
 	$(COMPOSE) up -d --build --wait jupyter
 hadoop-up:
-	ENABLE_YARN=true $(COMPOSE) up -d namenode resourcemanager datanode1 datanode2 datanode3
+	$(COMPOSE) build datanode1
+	ENABLE_YARN=true $(COMPOSE) up -d --no-build namenode resourcemanager datanode1 datanode2 datanode3
 	$(COMPOSE) exec -T datanode1 java -version
 	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
@@ -115,7 +116,8 @@ config:
 
 .PHONY: hdfs-up
 hdfs-up:
-	ENABLE_YARN=false $(COMPOSE) up -d namenode datanode1 datanode2 datanode3
+	$(COMPOSE) build datanode1
+	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3
 	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 
@@ -126,6 +128,9 @@ smoke-all:
 	$(MAKE) hive-up
 	$(MAKE) seed-hdfs COUNT=$(COUNT)
 	$(MAKE) smoke-hive
+	$(MAKE) storage-up
+	$(MAKE) hive-s3-seed COUNT=$(COUNT)
+	$(MAKE) smoke-hive-s3
 	$(MAKE) compute-up WORKERS=$(WORKERS)
 	$(MAKE) smoke-hive-spark
 	$(MAKE) hive-down
@@ -146,3 +151,13 @@ hive-spark-up: hive-up
 	$(MAKE) compute-up WORKERS=$(WORKERS)
 smoke-hive-spark:
 	$(PY) -m scripts.hive_spark_smoke
+
+.PHONY: hive-s3-up hive-s3-seed hive-s3-setup smoke-hive-s3
+hive-s3-up: hive-up
+	$(MAKE) storage-up
+hive-s3-seed: seed-hdfs
+	$(PY) -m scripts.s3_tools seed
+hive-s3-setup:
+	$(PY) -m scripts.hive_s3 setup
+smoke-hive-s3:
+	$(PY) -m scripts.hive_s3 smoke

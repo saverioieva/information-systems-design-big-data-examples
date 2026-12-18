@@ -41,7 +41,10 @@ services:
     profiles:
     - hadoop
   datanode1:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-s3a:3.5.0
+    build:
+      context: .
+      dockerfile: hadoop/Dockerfile
     platform: linux/amd64
     user: root
     environment:
@@ -70,7 +73,7 @@ services:
     profiles:
     - hadoop
   datanode2:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-s3a:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -99,7 +102,7 @@ services:
     profiles:
     - hadoop
   datanode3:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-s3a:3.5.0
     platform: linux/amd64
     user: root
     environment:
@@ -253,18 +256,27 @@ services:
     build: *id002
     environment: *id003
     volumes:
-    - ./:/workspace
-    - ../hive-hdfs-warehouse:/workspace/hive-hdfs-warehouse
-    - ../hive-spark-shared-catalog:/workspace/hive-spark-shared-catalog
-    - ../spark-rdd-fundamentals:/workspace/spark-rdd-fundamentals
-    - ../spark-dataframes-sql:/workspace/spark-dataframes-sql
-    - ../spark-iceberg-lakehouse:/workspace/spark-iceberg-lakehouse
-    - ../data-engineering-capstone:/workspace/data-engineering-capstone
+    - notebook_workspace:/workspace
+    - ./datasets:/workspace/datasets
+    - ./scripts:/workspace/scripts:ro
+    - ./tests:/workspace/tests:ro
+    - ./conf:/workspace/conf:ro
     - ./conf:/conf:ro
+    - ./runtime/init-notebooks.py:/opt/init-notebooks.py:ro
+    - ./hive:/workspace/hive:ro
+    - ../hive-object-storage/notebooks:/notebook-originals/hive-object-storage/notebooks:ro
+    - ../hive-hdfs-warehouse/notebooks:/notebook-originals/hive-hdfs-warehouse/notebooks:ro
+    - ../hive-spark-shared-catalog/notebooks:/notebook-originals/hive-spark-shared-catalog/notebooks:ro
+    - ../spark-rdd-fundamentals/notebooks:/notebook-originals/spark-rdd-fundamentals/notebooks:ro
+    - ../spark-dataframes-sql/notebooks:/notebook-originals/spark-dataframes-sql/notebooks:ro
+    - ../spark-iceberg-lakehouse/notebooks:/notebook-originals/spark-iceberg-lakehouse/notebooks:ro
+    - ../data-engineering-capstone/notebooks:/notebook-originals/data-engineering-capstone/notebooks:ro
     profiles:
     - notebook
     hostname: jupyter
     command:
+    - python
+    - /opt/init-notebooks.py
     - jupyter
     - lab
     - --ip=0.0.0.0
@@ -306,7 +318,8 @@ services:
   metastore:
     image: bigdata-course-hive:4.1.0
     build:
-      context: ./hive
+      context: .
+      dockerfile: hive/Dockerfile
     platform: linux/amd64
     profiles: &id006
     - hive
@@ -378,6 +391,7 @@ services:
       timeout: 3s
       retries: 30
 volumes:
+  notebook_workspace: null
   name_data: null
   dn1_data: null
   dn2_data: null

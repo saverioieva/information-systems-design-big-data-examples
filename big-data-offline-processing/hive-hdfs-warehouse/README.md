@@ -275,3 +275,9 @@ If YARN fails with `Queue configuration missing child queue names for root`, che
 - [Hive configuration](../shared/hive/conf/) and [Metastore configuration](../shared/hive/metastore-conf/)
 - [Apache Hive documentation](https://hive.apache.org/)
 - [Apache Hadoop documentation](https://hadoop.apache.org/docs/current/)
+
+For the corresponding Hive experiment on S3-compatible object
+storage, including partitioned ORC and Parquet tables and a
+comparison with HDFS, see [Hive Object Storage](../hive-object-storage/).
+
+For the separate interoperability experiment after Spark SQL, see [Hive and Spark Shared Catalog](../hive-spark-shared-catalog/).

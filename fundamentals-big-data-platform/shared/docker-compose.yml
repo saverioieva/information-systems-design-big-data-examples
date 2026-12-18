@@ -222,12 +222,20 @@ services:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     volumes:
-    - ./:/workspace
+    - notebook_workspace:/workspace
+    - ./datasets:/workspace/datasets
+    - ./scripts:/workspace/scripts:ro
+    - ./tests:/workspace/tests:ro
+    - ./conf:/workspace/conf:ro
     - ./conf:/conf:ro
+    - ./runtime/init-notebooks.py:/opt/init-notebooks.py:ro
+    - ./notebooks:/notebook-originals/notebooks:ro
     profiles:
     - notebook
     hostname: jupyter
     command:
+    - python
+    - /opt/init-notebooks.py
     - jupyter
     - lab
     - --ip=0.0.0.0
@@ -248,6 +256,7 @@ services:
       timeout: 5s
       retries: 30
 volumes:
+  notebook_workspace: null
   name_data_35: null
   dn1_data_35: null
   dn2_data_35: null
