@@ -4,7 +4,50 @@ Part of [Chapter 8 — Distributed Data Processing and Analytics](../README.md).
 
 ## What this example demonstrates
 
-PySpark 4.1.0 in standalone client mode. The driver runs in JupyterLab and executors run in separate Spark worker containers. The two notebooks cover the RDD API **one operation at a time**, lazy evaluation, lineage, narrow and wide dependencies, actions, shuffle, storage and runtime behavior. The sample documents and logs use the FTGO dataset.
+PySpark 4.1.0, with an introductory comparison of local, Standalone client, YARN client and YARN cluster modes. The main RDD walkthrough uses Standalone client mode. The driver runs in JupyterLab and executors run in separate Spark worker containers. The two notebooks cover the RDD API **one operation at a time**, lazy evaluation, lineage, narrow and wide dependencies, actions, shuffle, storage and runtime behavior. The sample documents and logs use the FTGO dataset.
+
+## Introductory experiment — deployment modes
+
+Start the required services before opening [Notebook 00](notebooks/00-spark-deployment-modes.ipynb):
+
+```bash
+make up-deployment WORKERS=2
+```
+
+Open JupyterLab and run each of the four sections separately. No seed is required.
+Each section submits the same Python program in a fresh process, so SparkContext
+configuration cannot leak between runs. The notebook prints actual driver and
+Python task process hostnames, PIDs, application IDs and partition contents.
+
+| Mode | Cluster manager | Driver location | Task location |
+|---|---|---|---|
+| `local[4]` | None | Jupyter | Jupyter |
+| Standalone client | Spark Master | Jupyter | Spark workers |
+| YARN client | YARN | Jupyter | NodeManager containers |
+| YARN cluster | YARN | ApplicationMaster container | NodeManager containers |
+
+All four compute the sum of integers 1 through 12 (78). The cluster-mode result
+is written to a unique HDFS path and retrieved via WebHDFS. Standalone cluster
+mode is not supported for Python applications. The notebook kernel itself is
+not a remote driver in cluster mode.
+
+For individual infrastructure choices, `make up-local` starts Jupyter only,
+`make up WORKERS=2` starts Standalone with HDFS, and `make up-yarn` starts
+Hadoop/YARN and Jupyter. These targets do not stop previously running services.
+Use `make down` between isolated experiments if needed. Do not run `make up`
+while testing YARN: the HDFS-only target disables NodeManagers.
+
+Use [Spark Master UI](http://localhost:8080) and [YARN UI](http://localhost:8088)
+to inspect applications. The Spark application UI is live only while the driver
+runs; the MapReduce HistoryServer is not a Spark History Server. For YARN logs,
+run `make -C ../shared job-logs APP_ID=<application_id>` after completion.
+The first YARN submission may take longer because Spark distributes its jars.
+The Hadoop worker image now includes managed CPython 3.11 to match Jupyter.
+Allow sufficient Docker memory for both clusters, or start them separately.
+
+`make test-deployment` runs all four submissions without a browser;
+`make notebook-deployment` executes the notebook automatically. Both require
+`make up-deployment` first. The original RDD walkthrough remains Standalone-only.
 
 ## Quick learning path
 
@@ -75,9 +118,8 @@ flowchart LR
 ```
 
 Standalone, YARN and Kubernetes are alternative cluster managers, not storage
-formats. This lab runs Standalone. Spark on YARN would require a compatible
-Python interpreter on every NodeManager, Spark application localization and
-YARN resource configuration; it is not an implemented execution mode here.
+formats. The introductory deployment notebook compares Standalone and YARN;
+the storage comparison uses Standalone to keep the cluster manager fixed.
 
 ## FTGO analytics: from Chapter 7 MapReduce to RDDs
 

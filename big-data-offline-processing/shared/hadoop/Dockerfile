@@ -5,3 +5,10 @@ USER root
 RUN --mount=from=maven,source=/usr/share/maven,target=/opt/maven,ro \
     --mount=type=bind,source=hadoop/install-s3a.sh,target=/tmp/install-s3a.sh,ro \
     sh /tmp/install-s3a.sh && rm -rf /root/.m2
+
+# Match the PySpark driver's Python minor version on YARN NodeManagers.
+COPY --from=ghcr.io/astral-sh/uv:0.9.21 /uv /usr/local/bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/lab-python/versions
+RUN uv python install 3.11 && mkdir -p /opt/lab-python/bin && \
+    ln -s "$(uv python find --managed-python 3.11)" /opt/lab-python/bin/python3.11 && \
+    /opt/lab-python/bin/python3.11 --version

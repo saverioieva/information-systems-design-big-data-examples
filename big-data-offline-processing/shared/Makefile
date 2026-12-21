@@ -185,3 +185,7 @@ BACKEND ?= hdfs
 .PHONY: rdd-analytics
 rdd-analytics:
 	$(PY) -m scripts.rdd_analytics --backend $(BACKEND)
+
+.PHONY: deployment-test
+deployment-test:
+	$(PY) -m scripts.deployment_runner

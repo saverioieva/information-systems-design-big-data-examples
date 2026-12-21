@@ -8,7 +8,7 @@ Chapter 8 of **Information Systems Design and Big Data** (A.Y. 2026/27). Hands-o
 |---|---|---|
 | [Apache Hive on HDFS](hive-hdfs-warehouse/) | HiveQL, remote metastore, external/managed tables, partitions, buckets, file formats | 2–10 |
 | [Apache Hive on Object Storage](hive-object-storage/) | HiveQL on S3A, external CSV, partitioned ORC/Parquet, HDFS/S3 comparison | Extension to 2–10 |
-| [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | RDDs, transformations/actions, jobs, stages, shuffle, cache, FTGO revenue, HDFS/S3 comparison | 11–42 |
+| [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | Local/Standalone/YARN deployment, RDDs, transformations/actions, jobs, stages, shuffle, cache, FTGO revenue, HDFS/S3 comparison | 11–42 |
 | [Spark DataFrames and SQL](spark-dataframes-sql/) | schemas, CSV/JSON/Parquet, Spark SQL, joins, plans, HDFS/S3 | 43–51 |
 | [Hive and Spark Shared Catalog](hive-spark-shared-catalog/) | bidirectional catalog and Parquet interoperability | 52 (optional) |
 | [Modern Data Lakehouse](spark-iceberg-lakehouse/) | Iceberg table format, snapshots, schema evolution | 53 (optional) |

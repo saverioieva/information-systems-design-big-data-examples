@@ -17,4 +17,9 @@
     <name>yarn.scheduler.capacity.root.default.state</name>
     <value>RUNNING</value>
   </property>
+  <!-- Allow a small Spark ApplicationMaster in the teaching cluster. -->
+  <property>
+    <name>yarn.scheduler.capacity.root.default.maximum-am-resource-percent</name>
+    <value>0.25</value>
+  </property>
 </configuration>

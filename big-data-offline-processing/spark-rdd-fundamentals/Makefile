@@ -1,3 +1,4 @@
+WORKERS ?= 2
 .PHONY: up seed test notebook notebook-execution down
 up:
 	$(MAKE) -C ../shared spark-hdfs-up
@@ -34,3 +35,17 @@ notebook-ftgo:
 	$(MAKE) -C ../shared run-notebook NOTEBOOK=14-spark-rdd-ftgo.ipynb
 notebook-storage:
 	$(MAKE) -C ../shared run-notebook NOTEBOOK=15-spark-rdd-storage.ipynb
+
+# Start only the services required by the selected deployment demonstration.
+.PHONY: up-local up-yarn up-deployment notebook-deployment test-deployment
+up-local:
+	$(MAKE) -C ../shared notebook
+up-yarn:
+	$(MAKE) -C ../shared hadoop-up
+	$(MAKE) -C ../shared notebook
+up-deployment: up-yarn
+	$(MAKE) -C ../shared compute-up WORKERS=$(WORKERS)
+notebook-deployment:
+	$(MAKE) -C ../shared run-notebook NOTEBOOK=00-spark-deployment-modes.ipynb
+test-deployment:
+	$(MAKE) -C ../shared deployment-test
