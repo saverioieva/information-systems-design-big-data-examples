@@ -31,6 +31,7 @@ services:
     - ./conf:/conf:ro
     - name_data_35:/data
     - ./datasets:/datasets:ro
+    - ./scripts:/lab/scripts:ro
     healthcheck:
       test:
       - CMD-SHELL
@@ -41,7 +42,9 @@ services:
     profiles:
     - hadoop
   datanode1:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-python:3.5.0
+    build:
+      context: ./hadoop
     platform: linux/amd64
     user: root
     environment:
@@ -70,7 +73,8 @@ services:
     profiles:
     - hadoop
   datanode2:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-python:3.5.0
+    pull_policy: never
     platform: linux/amd64
     user: root
     environment:
@@ -99,7 +103,8 @@ services:
     profiles:
     - hadoop
   datanode3:
-    image: apache/hadoop:3.5.0
+    image: bigdata-course-hadoop-python:3.5.0
+    pull_policy: never
     platform: linux/amd64
     user: root
     environment:
@@ -138,7 +143,7 @@ services:
     - /bin/bash
     - -ec
     command:
-    - exec /opt/hadoop/bin/yarn resourcemanager
+    - /bin/bash /lab/wait-hostname.sh && exec /opt/hadoop/bin/yarn resourcemanager
     environment:
       HADOOP_CONF_DIR: /conf
       HADOOP_HOME: /opt/hadoop
@@ -146,11 +151,18 @@ services:
       YARN_RESOURCEMANAGER_OPTS: -Xmx512m
     volumes:
     - ./conf:/conf:ro
+    - ./scripts/wait_hostname.sh:/lab/wait-hostname.sh:ro
     depends_on:
       namenode:
         condition: service_healthy
     ports:
     - 127.0.0.1:8088:8088
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "</dev/tcp/resourcemanager/8032"']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
   historyserver:
     image: apache/hadoop:3.5.0
     platform: linux/amd64
@@ -162,7 +174,7 @@ services:
     - /bin/bash
     - -ec
     command:
-    - exec /opt/hadoop/bin/mapred historyserver
+    - /bin/bash /lab/wait-hostname.sh && exec /opt/hadoop/bin/mapred historyserver
     environment:
       HADOOP_CONF_DIR: /conf
       HADOOP_HOME: /opt/hadoop
@@ -170,6 +182,7 @@ services:
       MAPRED_HISTORYSERVER_OPTS: -Xmx384m
     volumes:
     - ./conf:/conf:ro
+    - ./scripts/wait_hostname.sh:/lab/wait-hostname.sh:ro
     depends_on:
       namenode:
         condition: service_healthy
@@ -178,7 +191,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - bash -c "</dev/tcp/localhost/19888"
+      - bash -c "</dev/tcp/historyserver/19888"
       interval: 5s
       timeout: 3s
       retries: 30
@@ -200,8 +213,7 @@ services:
     - object_data:/data
   compute:
     image: bigdata-course-python:3.11
-    build:
-      context: ./runtime
+    pull_policy: never
     profiles:
     - compute
     environment:

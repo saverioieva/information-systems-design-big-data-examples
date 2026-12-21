@@ -1,0 +1,397 @@
+diff --git a/big-data-offline-processing/README.md b/big-data-offline-processing/README.md
+index 22aae34..72ad69a 100644
+--- a/big-data-offline-processing/README.md
++++ b/big-data-offline-processing/README.md
+@@ -8,7 +8,7 @@ Chapter 8 of **Information Systems Design and Big Data** (A.Y. 2026/27). Hands-o
+ |---|---|---|
+ | [Apache Hive on HDFS](hive-hdfs-warehouse/) | HiveQL, remote metastore, external/managed tables, partitions, buckets, file formats | 2–10 |
+ | [Apache Hive on Object Storage](hive-object-storage/) | HiveQL on S3A, external CSV, partitioned ORC/Parquet, HDFS/S3 comparison | Extension to 2–10 |
+-| [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | RDDs, transformations/actions, jobs, stages, shuffle, cache, shared variables | 11–42 |
++| [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | RDDs, transformations/actions, jobs, stages, shuffle, cache, FTGO revenue, HDFS/S3 comparison | 11–42 |
+ | [Spark DataFrames and SQL](spark-dataframes-sql/) | schemas, CSV/JSON/Parquet, Spark SQL, joins, plans, HDFS/S3 | 43–51 |
+ | [Hive and Spark Shared Catalog](hive-spark-shared-catalog/) | bidirectional catalog and Parquet interoperability | 52 (optional) |
+ | [Modern Data Lakehouse](spark-iceberg-lakehouse/) | Iceberg table format, snapshots, schema evolution | 53 (optional) |
+@@ -51,6 +51,8 @@ make smoke-spark-hdfs
+ # open JupyterLab, run notebooks 03 to 07
+ ```
+ 
++For RDD revenue analytics and the same computation on HDFS and S3, see the [RDD lab](spark-rdd-fundamentals/README.md#controlled-hdfs-versus-s3-experiment).
++
+ ### 3. Spark with S3
+ 
+ ```bash
+diff --git a/big-data-offline-processing/shared/Makefile b/big-data-offline-processing/shared/Makefile
+index 215ee36..c651750 100644
+--- a/big-data-offline-processing/shared/Makefile
++++ b/big-data-offline-processing/shared/Makefile
+@@ -137,6 +137,8 @@ smoke-all:
+ 	$(MAKE) hive-down
+ 	$(MAKE) spark-hdfs-up WORKERS=$(WORKERS)
+ 	$(MAKE) smoke-spark-hdfs
++	$(MAKE) seed-s3 COUNT=$(COUNT)
++	$(MAKE) rdd-analytics BACKEND=both
+ 	$(MAKE) hadoop-down
+ 	$(MAKE) storage-up
+ 	$(MAKE) seed-s3 COUNT=$(COUNT)
+@@ -178,3 +180,8 @@ doctor:
+ 	done
+ 	@if $(COMPOSE) ps --status running --services | grep -qx namenode; then $(HADOOP) timeout 20 /opt/hadoop/bin/hdfs dfsadmin -report; fi
+ 	@if $(COMPOSE) ps --status running --services | grep -qx resourcemanager; then $(HADOOP) timeout 20 /opt/hadoop/bin/yarn node -list -all; fi
++
++BACKEND ?= hdfs
++.PHONY: rdd-analytics
++rdd-analytics:
++	$(PY) -m scripts.rdd_analytics --backend $(BACKEND)
+diff --git a/big-data-offline-processing/shared/scripts/rdd_analytics.py b/big-data-offline-processing/shared/scripts/rdd_analytics.py
+new file mode 100644
+index 0000000..734e565
+--- /dev/null
++++ b/big-data-offline-processing/shared/scripts/rdd_analytics.py
+@@ -0,0 +1,68 @@
++"""RDD analytics over identical FTGO inputs, with an independent CSV oracle."""
++import argparse
++import csv
++import json
++from collections import defaultdict
++from pathlib import Path
++
++ROOTS = {'hdfs': 'hdfs://namenode:8020/data/ftgo', 's3': 's3a://raw'}
++
++
++def parse(line):
++    row = next(csv.reader([line]))
++    if row[0] == 'order_id':
++        return []
++    return [(int(row[1]), int(row[4]), row[5])]
++
++
++def expected(root=Path('/workspace/datasets')):
++    totals = defaultdict(int)
++    count = 0
++    for path in sorted(root.glob('orders/part-*.csv')):
++        with path.open(newline='') as stream:
++            for row in csv.DictReader(stream):
++                count += 1
++                if row['status'] == 'DELIVERED':
++                    totals[int(row['restaurant_id'])] += int(row['amount_cents'])
++    manifest = json.loads((root / 'manifest.json').read_text())
++    assert count == manifest['rows']
++    assert sum(totals.values()) == manifest['delivered_revenue_cents']
++    return count, dict(totals)
++
++
++def analyze(sc, backend):
++    root = ROOTS[backend]
++    path = root + ('/documents/' if backend == 'hdfs' else '/documents.txt')
++    words = sc.textFile(path).flatMap(lambda s: s.lower().split())
++    counts = dict(words.map(lambda w: (w, 1)).reduceByKey(lambda a, b: a+b).collect())
++    assert counts == {'big': 2, 'data': 4, 'cloud': 2}
++    rows = sc.textFile(root + '/orders/part-*.csv').flatMap(parse).cache()
++    try:
++        count = rows.count()
++        revenue = rows.filter(lambda r: r[2] == 'DELIVERED').map(lambda r: (r[0], r[1])).reduceByKey(lambda a,b: a+b)
++        result = dict(revenue.collect())
++        assert (count, result) == expected(), 'Input or revenue differs from local reference; reseed both stores'
++        print(backend, 'partitions:', rows.getNumPartitions(), 'orders:', count, 'revenue cents:', sum(result.values()))
++        print(revenue.toDebugString().decode())
++        return result
++    finally:
++        rows.unpersist()
++
++
++def main():
++    from scripts.spark_session import session
++    p = argparse.ArgumentParser()
++    p.add_argument('--backend', choices=['hdfs', 's3', 'both'], default='hdfs')
++    args = p.parse_args()
++    spark = session('FTGO RDD analytics')
++    try:
++        results = [analyze(spark.sparkContext, b) for b in (ROOTS if args.backend == 'both' else [args.backend])]
++        if len(results) == 2:
++            assert results[0] == results[1]
++        print('RDD analytics OK')
++    finally:
++        spark.stop()
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/big-data-offline-processing/spark-rdd-fundamentals/Makefile b/big-data-offline-processing/spark-rdd-fundamentals/Makefile
+index 53f8ce9..bf7d67f 100644
+--- a/big-data-offline-processing/spark-rdd-fundamentals/Makefile
++++ b/big-data-offline-processing/spark-rdd-fundamentals/Makefile
+@@ -15,3 +15,22 @@ down:
+ .PHONY: doctor status logs
+ doctor status logs:
+ 	$(MAKE) -C ../shared $@
++
++BACKEND ?= hdfs
++.PHONY: up-s3 up-both seed-s3 seed-both ftgo-revenue compare-storage notebook-ftgo notebook-storage
++up-s3:
++	$(MAKE) -C ../shared spark-s3-up
++up-both: up
++	$(MAKE) -C ../shared storage-up
++seed-s3:
++	$(MAKE) -C ../shared seed-s3
++seed-both: seed
++	$(MAKE) -C ../shared seed-s3
++ftgo-revenue:
++	$(MAKE) -C ../shared rdd-analytics BACKEND=$(BACKEND)
++compare-storage:
++	$(MAKE) -C ../shared rdd-analytics BACKEND=both
++notebook-ftgo:
++	$(MAKE) -C ../shared run-notebook NOTEBOOK=14-spark-rdd-ftgo.ipynb
++notebook-storage:
++	$(MAKE) -C ../shared run-notebook NOTEBOOK=15-spark-rdd-storage.ipynb
+diff --git a/big-data-offline-processing/spark-rdd-fundamentals/README.md b/big-data-offline-processing/spark-rdd-fundamentals/README.md
+index 4672ae7..5966f0c 100644
+--- a/big-data-offline-processing/spark-rdd-fundamentals/README.md
++++ b/big-data-offline-processing/spark-rdd-fundamentals/README.md
+@@ -58,3 +58,78 @@ Reference: [Apache Spark 4.1.0 RDD Programming Guide](https://spark.apache.org/d
+ ### Infrastructure diagnostics
+ 
+ Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.
++
++## Architecture and storage choices
++
++The driver in JupyterLab submits tasks directly to executors; the Spark Master
++allocates resources and workers launch executors. Executors read HDFS or S3A
++independently. The HDFS-only startup does not require YARN or HistoryServer.
++
++```mermaid
++flowchart LR
++  D[Driver / JupyterLab] --> M[Spark Master]
++  M --> W[Workers / executors]
++  D <--> W
++  W --> H[HDFS]
++  W --> S[SeaweedFS S3]
++```
++
++Standalone, YARN and Kubernetes are alternative cluster managers, not storage
++formats. This lab runs Standalone. Spark on YARN would require a compatible
++Python interpreter on every NodeManager, Spark application localization and
++YARN resource configuration; it is not an implemented execution mode here.
++
++## FTGO analytics: from Chapter 7 MapReduce to RDDs
++
++After the HDFS quick start, run `make ftgo-revenue`. Open
++[Notebook 14](notebooks/14-spark-rdd-ftgo.ipynb) to inspect actual input records,
++filter delivered orders, map to `(restaurant_id, amount_cents)` and aggregate
++with `reduceByKey`. The result is checked against an independent sequential CSV
++aggregation and the dataset manifest. Amounts are integer cents. Only the small
++restaurant-level result is collected; the full order dataset stays distributed.
++This is equivalent to the Chapter 7 delivered-revenue MapReduce exercise and
++can also be expressed as a Hive or Spark SQL GROUP BY.
++
++## Object storage only
++
++On a fresh stack (or after `make down`, which preserves volumes):
++
++```bash
++make up-s3 WORKERS=2
++make seed-s3 COUNT=20000
++make ftgo-revenue BACKEND=s3
++```
++
++No HDFS or YARN service is required for these RDD reads. The existing Spark
++runtime contains the S3A connector and uses the SeaweedFS endpoint. The input
++paths are `s3a://raw/documents.txt` and `s3a://raw/orders/part-*.csv`.
++Notebook 14 can also run with `backend = 's3'`. Its result is collected, not
++written to HDFS. The original notebooks 03 and 04 remain HDFS-oriented.
++
++## Controlled HDFS versus S3 experiment
++
++```bash
++make up-both WORKERS=2
++make seed-both COUNT=20000
++make compare-storage
++```
++
++Open [Notebook 15](notebooks/15-spark-rdd-storage.ipynb). The same WordCount and
++revenue transformations run on both backends. Both use the deterministic FTGO
++seed and verify every restaurant total. HDFS uses block locations and replication;
++S3 uses object keys and HTTP requests. Compare input bytes, task counts, shuffle
++and durations in the Spark UI. Do not infer a fixed performance advantage from
++one small run; input splits, cache state and network conditions matter.
++
++For automated execution use `make notebook-ftgo` (HDFS) and
++`make notebook-storage` (both stores). If Jupyter was already running before
++adding these notebooks, restart its container to seed missing notebook copies;
++existing student notebooks are preserved.
++
++## Diagnostics
++
++Use `make doctor`, `make status` and `make logs` to inspect the shared stack.
++If Spark UI is unavailable, check that the driver is still running and that
++another kernel has not occupied port 4040. If results differ from the manifest,
++reseed the required stores with the same COUNT before retrying. Do not reset
++volumes to diagnose connectivity or application failures.
+diff --git a/big-data-offline-processing/spark-rdd-fundamentals/notebooks/14-spark-rdd-ftgo.ipynb b/big-data-offline-processing/spark-rdd-fundamentals/notebooks/14-spark-rdd-ftgo.ipynb
+new file mode 100644
+index 0000000..37df87d
+--- /dev/null
++++ b/big-data-offline-processing/spark-rdd-fundamentals/notebooks/14-spark-rdd-ftgo.ipynb
+@@ -0,0 +1,81 @@
++{
++ "cells": [
++  {
++   "cell_type": "markdown",
++   "id": "a1070a50",
++   "metadata": {},
++   "source": [
++    "# FTGO revenue using RDDs\n",
++    "Run the corresponding startup and seed commands in the README first. Stop other Spark kernels before starting."
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "580eb0e8",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "from scripts.spark_session import session\n",
++    "from scripts.rdd_analytics import parse, expected\n",
++    "spark = session('FTGO RDD walkthrough')\n",
++    "sc = spark.sparkContext\n",
++    "backend = 'hdfs'  # change to s3 after make up-s3 and make seed-s3\n",
++    "from scripts.rdd_analytics import ROOTS\n",
++    "rows = sc.textFile(ROOTS[backend] + '/orders/part-*.csv').flatMap(parse)\n",
++    "print(rows.take(5), rows.getNumPartitions())"
++   ]
++  },
++  {
++   "cell_type": "markdown",
++   "id": "967b1a06",
++   "metadata": {},
++   "source": [
++    "Filter delivered orders, emit restaurant and amount in cents, then aggregate by key. Inspect the lineage before the action."
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "4c2ff04c",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "revenue = rows.filter(lambda r: r[2] == 'DELIVERED').map(lambda r: (r[0], r[1])).reduceByKey(lambda a,b: a+b)\n",
++    "print(revenue.toDebugString().decode())"
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "07c5ad78",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "sc.setJobGroup('ftgo-revenue', 'Delivered revenue by restaurant')\n",
++    "result = dict(revenue.collect())\n",
++    "assert (rows.count(), result) == expected()\n",
++    "print(sorted(result.items())[:10], sum(result.values()))"
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "4eba0a75",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "spark.stop()"
++   ]
++  }
++ ],
++ "metadata": {
++  "kernelspec": {
++   "display_name": "Python 3",
++   "language": "python",
++   "name": "python3"
++  }
++ },
++ "nbformat": 4,
++ "nbformat_minor": 5
++}
+diff --git a/big-data-offline-processing/spark-rdd-fundamentals/notebooks/15-spark-rdd-storage.ipynb b/big-data-offline-processing/spark-rdd-fundamentals/notebooks/15-spark-rdd-storage.ipynb
+new file mode 100644
+index 0000000..6145199
+--- /dev/null
++++ b/big-data-offline-processing/spark-rdd-fundamentals/notebooks/15-spark-rdd-storage.ipynb
+@@ -0,0 +1,76 @@
++{
++ "cells": [
++  {
++   "cell_type": "markdown",
++   "id": "9fa1cb1a",
++   "metadata": {},
++   "source": [
++    "# Same RDD computation on HDFS and S3\n",
++    "Run the corresponding startup and seed commands in the README first. Stop other Spark kernels before starting."
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "d1b83928",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "from scripts.spark_session import session\n",
++    "from scripts.rdd_analytics import analyze\n",
++    "spark = session('RDD storage comparison')\n",
++    "sc = spark.sparkContext"
++   ]
++  },
++  {
++   "cell_type": "markdown",
++   "id": "517a3bb1",
++   "metadata": {},
++   "source": [
++    "Run make up-both and make seed-both first. Compare actual input and shuffle metrics in Spark UI; equal results do not imply equal performance."
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "a684f88b",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "sc.setJobGroup('hdfs', 'HDFS analytics')\n",
++    "hdfs = analyze(sc, 'hdfs')"
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "a9a1fe03",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "sc.setJobGroup('s3', 'S3 analytics')\n",
++    "s3 = analyze(sc, 's3')\n",
++    "assert hdfs == s3"
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "7ed069bc",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "spark.stop()"
++   ]
++  }
++ ],
++ "metadata": {
++  "kernelspec": {
++   "display_name": "Python 3",
++   "language": "python",
++   "name": "python3"
++  }
++ },
++ "nbformat": 4,
++ "nbformat_minor": 5
++}

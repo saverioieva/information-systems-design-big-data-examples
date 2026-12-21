@@ -9,3 +9,7 @@ notebook:
 	$(MAKE) -C ../shared run-notebook NOTEBOOK=11-data-engineering-capstone.ipynb
 down:
 	$(MAKE) -C ../shared down
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C ../shared $@

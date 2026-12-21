@@ -68,3 +68,7 @@ including notebook work. Notebook copies persist across ordinary restarts.
 
 Initial builds require Maven Central access and additional disk space for the AWS
 SDK. S3 credentials are classroom-only. See the [Hadoop S3A documentation](https://hadoop.apache.org/docs/current/hadoop-aws/tools/hadoop-aws/index.html).
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.

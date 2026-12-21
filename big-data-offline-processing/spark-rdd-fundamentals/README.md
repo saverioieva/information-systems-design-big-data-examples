@@ -54,3 +54,82 @@ make notebook-execution
 Both targets delegate to the chapter's `run-notebook` target. Executed notebook copies are written to `/tmp` inside the Jupyter container, not to the repository. End interactive sessions with `spark.stop()` and shut down the kernel. `make down` stops the shared stack and preserves volumes.
 
 Reference: [Apache Spark 4.1.0 RDD Programming Guide](https://spark.apache.org/docs/4.1.0/rdd-programming-guide.html).
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.
+
+## Architecture and storage choices
+
+The driver in JupyterLab submits tasks directly to executors; the Spark Master
+allocates resources and workers launch executors. Executors read HDFS or S3A
+independently. The HDFS-only startup does not require YARN or HistoryServer.
+
+```mermaid
+flowchart LR
+  D[Driver / JupyterLab] --> M[Spark Master]
+  M --> W[Workers / executors]
+  D <--> W
+  W --> H[HDFS]
+  W --> S[SeaweedFS S3]
+```
+
+Standalone, YARN and Kubernetes are alternative cluster managers, not storage
+formats. This lab runs Standalone. Spark on YARN would require a compatible
+Python interpreter on every NodeManager, Spark application localization and
+YARN resource configuration; it is not an implemented execution mode here.
+
+## FTGO analytics: from Chapter 7 MapReduce to RDDs
+
+After the HDFS quick start, run `make ftgo-revenue`. Open
+[Notebook 14](notebooks/14-spark-rdd-ftgo.ipynb) to inspect actual input records,
+filter delivered orders, map to `(restaurant_id, amount_cents)` and aggregate
+with `reduceByKey`. The result is checked against an independent sequential CSV
+aggregation and the dataset manifest. Amounts are integer cents. Only the small
+restaurant-level result is collected; the full order dataset stays distributed.
+This is equivalent to the Chapter 7 delivered-revenue MapReduce exercise and
+can also be expressed as a Hive or Spark SQL GROUP BY.
+
+## Object storage only
+
+On a fresh stack (or after `make down`, which preserves volumes):
+
+```bash
+make up-s3 WORKERS=2
+make seed-s3 COUNT=20000
+make ftgo-revenue BACKEND=s3
+```
+
+No HDFS or YARN service is required for these RDD reads. The existing Spark
+runtime contains the S3A connector and uses the SeaweedFS endpoint. The input
+paths are `s3a://raw/documents.txt` and `s3a://raw/orders/part-*.csv`.
+Notebook 14 can also run with `backend = 's3'`. Its result is collected, not
+written to HDFS. The original notebooks 03 and 04 remain HDFS-oriented.
+
+## Controlled HDFS versus S3 experiment
+
+```bash
+make up-both WORKERS=2
+make seed-both COUNT=20000
+make compare-storage
+```
+
+Open [Notebook 15](notebooks/15-spark-rdd-storage.ipynb). The same WordCount and
+revenue transformations run on both backends. Both use the deterministic FTGO
+seed and verify every restaurant total. HDFS uses block locations and replication;
+S3 uses object keys and HTTP requests. Compare input bytes, task counts, shuffle
+and durations in the Spark UI. Do not infer a fixed performance advantage from
+one small run; input splits, cache state and network conditions matter.
+
+For automated execution use `make notebook-ftgo` (HDFS) and
+`make notebook-storage` (both stores). If Jupyter was already running before
+adding these notebooks, restart its container to seed missing notebook copies;
+existing student notebooks are preserved.
+
+## Diagnostics
+
+Use `make doctor`, `make status` and `make logs` to inspect the shared stack.
+If Spark UI is unavailable, check that the driver is still running and that
+another kernel has not occupied port 4040. If results differ from the manifest,
+reseed the required stores with the same COUNT before retrying. Do not reset
+volumes to diagnose connectivity or application failures.

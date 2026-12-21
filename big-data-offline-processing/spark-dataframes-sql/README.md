@@ -42,3 +42,7 @@ flowchart LR
 ## Testing and cleanup
 
 `make test` validates HDFS input, Word Count, exact revenue and partitioned Parquet round-trip; `make test-s3` does the same for S3. `make down` keeps data. Notebook outputs use dedicated lab-owned paths and are overwritten on reruns.
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.

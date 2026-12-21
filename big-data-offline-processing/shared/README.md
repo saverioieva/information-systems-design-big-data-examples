@@ -19,3 +19,15 @@ outputs do not modify the Git-tracked originals.
 ## Hive on object storage
 
 `make hive-s3-up`, `make hive-s3-seed`, `make hive-s3-setup` and `make smoke-hive-s3` support the [Hive S3 lab](../hive-object-storage/). Hive and YARN worker images include version-matched S3A dependencies; the existing HDFS warehouse remains unchanged.
+
+## Startup diagnostics and regression checks
+
+- Run `make doctor` from a lab to inspect the shared stack without starting or deleting services. Optional stopped services are expected; inspect the reported status and health.
+- ResourceManager startup waits for hostname resolution and its RPC port before workers start. HistoryServer checks its Docker service address; its bind host remains `0.0.0.0`.
+- If ResourceManager exits with `UnknownHostException`, recreate only that service from the shared Compose directory: `ENABLE_YARN=true docker compose --profile hadoop up -d --force-recreate --no-deps resourcemanager`. Then retry the lab's `make up`.
+- Run the existing `make smoke-all` from `shared/` on a dedicated teaching stack. It runs real jobs and stops services at the end; it is not a read-only diagnostic. Repeat after a normal shutdown to check reuse of existing volumes.
+- `down` preserves named volumes; `reset` deletes them, including notebook workspaces. Do not reset to fix a DNS or health-check failure.
+- Notebook originals are read-only; existing working copies are intentionally preserved across restarts. To test isolation, edit a working copy in JupyterLab, restart it, and verify both persistence and an unchanged original with `git diff -- '*.ipynb'`.
+- S3A compatibility must be verified by running the relevant Hive/Spark smoke tests, not merely by validating Compose syntax.
+
+Shared runtime images have a single build owner (`jupyter`); use the Makefile startup targets rather than building consumer services directly. Consumers use local images only.

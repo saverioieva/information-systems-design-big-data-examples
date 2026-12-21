@@ -12,3 +12,7 @@ notebook:
 	$(MAKE) -C ../shared run-notebook NOTEBOOK=13-hive-hdfs-vs-s3.ipynb
 down:
 	$(MAKE) -C ../shared down
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C ../shared $@

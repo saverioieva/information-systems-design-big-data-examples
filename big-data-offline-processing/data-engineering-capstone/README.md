@@ -27,3 +27,7 @@ flowchart LR
 ## Complete walkthrough
 
 Read raw orders, reject invalid identifiers/amounts, deduplicate, create restaurant/day features (delivered count, revenue and mean delivery time), persist to `s3a://curated/features/`, and chart a bounded daily summary. The synthetic source is clean by default, so deliberately inject invalid/duplicate records as an exercise. Discuss chronological splits and prediction-time data leakage; do not train a model or claim the features are valid predictors without defining the prediction task. `make test` checks the underlying Spark/S3 path; the notebook executes the complete feature pipeline. End the Spark session and shut down the kernel. `make down` stops the shared stack and preserves data.
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.

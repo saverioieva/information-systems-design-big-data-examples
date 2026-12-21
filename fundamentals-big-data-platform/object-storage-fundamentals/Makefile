@@ -18,3 +18,7 @@ demo:
 	$(MAKE) seed
 	$(MAKE) test
 	$(MAKE) inspect
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C .. $@

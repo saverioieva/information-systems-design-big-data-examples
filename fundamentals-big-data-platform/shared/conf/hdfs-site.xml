@@ -52,4 +52,8 @@
     <name>dfs.namenode.safemode.threshold-pct</name>
     <value>0.99</value>
   </property>
+  <property>
+    <name>dfs.webhdfs.enabled</name>
+    <value>true</value>
+  </property>
 </configuration>

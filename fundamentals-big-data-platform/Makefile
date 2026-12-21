@@ -46,13 +46,15 @@ NOTEBOOK ?= 01-object-storage.ipynb
 notebook:
 	$(COMPOSE) up -d --build --wait jupyter
 hadoop-up:
-	ENABLE_YARN=true $(COMPOSE) up -d namenode resourcemanager datanode1 datanode2 datanode3
+	$(COMPOSE) build datanode1
+	ENABLE_YARN=true $(COMPOSE) up -d --wait --wait-timeout 240 namenode resourcemanager
+	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3
 	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
-	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
+	$(HADOOP) timeout 240 bash -s < shared/scripts/wait_yarn.sh
 	$(HDFS) dfs -mkdir -p /tmp /user/hive /warehouse /mr-history/tmp /mr-history/done
 	$(HDFS) dfs -chmod 1777 /tmp
-	$(COMPOSE) up -d --wait historyserver
+	$(COMPOSE) up -d --wait --wait-timeout 240 historyserver
 hadoop-down:
 	$(COMPOSE) stop historyserver resourcemanager datanode1 datanode2 datanode3 namenode
 storage-up:
@@ -60,7 +62,8 @@ storage-up:
 	$(MAKE) notebook
 	$(PY) -m scripts.s3_tools wait
 compute-up:
-	$(COMPOSE) up -d --build compute
+	$(COMPOSE) build jupyter
+	$(COMPOSE) up -d --no-build compute
 compute-down:
 	$(COMPOSE) stop compute
 	$(COMPOSE) rm -f compute
@@ -91,7 +94,7 @@ worker-failure:
 	$(COMPOSE) stop datanode1
 recover:
 	$(COMPOSE) start datanode1
-	$(HADOOP) bash -s < shared/scripts/wait_yarn.sh
+	$(HADOOP) timeout 240 bash -s < shared/scripts/wait_yarn.sh
 	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 run-job:
 	$(COMPOSE) exec -T compute python -m scripts.compute_job
@@ -102,7 +105,7 @@ inspect-storage:
 	$(PY) -m scripts.s3_tools inspect
 run-notebook:
 	$(COMPOSE) exec -T jupyter jupyter nbconvert --to notebook --execute /workspace/notebooks/$(NOTEBOOK) --output-dir=/tmp --ExecutePreprocessor.timeout=1200
-smoke-hadoop: wordcount
+smoke-hadoop: wordcount ftgo-revenue
 	$(HADOOP) bash -ec 'diff -u <(printf "big\t2\ncloud\t2\ndata\t4\n") <(/opt/hadoop/bin/hdfs dfs -cat /lab/ch7-wordcount/part-r-00000)'
 smoke-s3:
 	$(PY) -m scripts.s3_tools smoke
@@ -123,8 +126,9 @@ config:
 
 .PHONY: hdfs-up
 hdfs-up:
+	$(COMPOSE) build datanode1
 	$(COMPOSE) stop historyserver resourcemanager
-	ENABLE_YARN=false $(COMPOSE) up -d namenode datanode1 datanode2 datanode3
+	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3
 	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 
@@ -193,3 +197,28 @@ demo-object-storage:
 demo-decoupled:
 	$(MAKE) -C decoupled-storage-compute demo
 stop-all: stop-mapreduce stop-distributed stop-storage stop-stream down
+
+# Read-only diagnostics; stopped optional services are not errors.
+.PHONY: doctor
+doctor:
+	docker version
+	docker compose version
+	docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}'
+	$(COMPOSE) config --quiet
+	$(COMPOSE) ps -a
+	@for service in namenode resourcemanager historyserver; do \
+	  if $(COMPOSE) ps --status running --services | grep -qx "$$service"; then \
+	    $(COMPOSE) exec -T "$$service" bash -ec 'hostname; timeout 5 getent hosts "$$(hostname)"' || exit 1; \
+	  fi; \
+	done
+	@if $(COMPOSE) ps --status running --services | grep -qx namenode; then $(HADOOP) timeout 20 /opt/hadoop/bin/hdfs dfsadmin -report; fi
+	@if $(COMPOSE) ps --status running --services | grep -qx resourcemanager; then $(HADOOP) timeout 20 /opt/hadoop/bin/yarn node -list -all; fi
+
+# Real distributed aggregation over the seeded FTGO CSV files.
+.PHONY: ftgo-revenue ftgo-verify
+ftgo-revenue:
+	$(HADOOP) bash -ec '/opt/hadoop/bin/hdfs dfs -rm -r -f /lab/ch7-ftgo-revenue; /opt/hadoop/bin/yarn jar /opt/hadoop/share/hadoop/tools/lib/hadoop-streaming-3.5.0.jar -D mapreduce.job.name=FTGO-delivered-revenue -D mapreduce.job.reduces=2 -files /lab/scripts/ftgo_mapper.py,/lab/scripts/ftgo_reducer.py -input /data/ftgo/orders -output /lab/ch7-ftgo-revenue -mapper "python3 ftgo_mapper.py" -combiner "python3 ftgo_reducer.py" -reducer "python3 ftgo_reducer.py"'
+	$(HDFS) dfs -cat /lab/ch7-ftgo-revenue/part-*
+	$(MAKE) ftgo-verify
+ftgo-verify:
+	$(PY) -m scripts.hadoop_observe

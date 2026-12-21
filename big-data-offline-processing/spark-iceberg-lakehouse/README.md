@@ -34,3 +34,7 @@ flowchart LR
 ## Testing and cleanup
 
 `make test` creates a separate `lake.ftgo.smoke` table, checks current and previous exact totals, then stops the Spark session. `make down` keeps catalog and object volumes; `make -C ../shared reset` destroys all shared chapter volumes, including HDFS, S3 and PostgreSQL; use only for deliberate cleanup.
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.

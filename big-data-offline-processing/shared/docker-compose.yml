@@ -74,6 +74,7 @@ services:
     - hadoop
   datanode2:
     image: bigdata-course-hadoop-s3a:3.5.0
+    pull_policy: never
     platform: linux/amd64
     user: root
     environment:
@@ -103,6 +104,7 @@ services:
     - hadoop
   datanode3:
     image: bigdata-course-hadoop-s3a:3.5.0
+    pull_policy: never
     platform: linux/amd64
     user: root
     environment:
@@ -141,7 +143,7 @@ services:
     - /bin/bash
     - -ec
     command:
-    - exec /opt/hadoop/bin/yarn resourcemanager
+    - /bin/bash /lab/wait-hostname.sh && exec /opt/hadoop/bin/yarn resourcemanager
     environment:
       HADOOP_CONF_DIR: /conf
       HADOOP_HOME: /opt/hadoop
@@ -149,11 +151,18 @@ services:
       YARN_RESOURCEMANAGER_OPTS: -Xmx512m
     volumes:
     - ./conf:/conf:ro
+    - ./scripts/wait_hostname.sh:/lab/wait-hostname.sh:ro
     depends_on:
       namenode:
         condition: service_healthy
     ports:
     - 127.0.0.1:8088:8088
+    healthcheck:
+      test: [CMD-SHELL, 'bash -c "</dev/tcp/resourcemanager/8032"']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
   historyserver:
     image: apache/hadoop:3.5.0
     platform: linux/amd64
@@ -165,7 +174,7 @@ services:
     - /bin/bash
     - -ec
     command:
-    - exec /opt/hadoop/bin/mapred historyserver
+    - /bin/bash /lab/wait-hostname.sh && exec /opt/hadoop/bin/mapred historyserver
     environment:
       HADOOP_CONF_DIR: /conf
       HADOOP_HOME: /opt/hadoop
@@ -173,6 +182,7 @@ services:
       MAPRED_HISTORYSERVER_OPTS: -Xmx384m
     volumes:
     - ./conf:/conf:ro
+    - ./scripts/wait_hostname.sh:/lab/wait-hostname.sh:ro
     depends_on:
       namenode:
         condition: service_healthy
@@ -181,7 +191,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - bash -c "</dev/tcp/localhost/19888"
+      - bash -c "</dev/tcp/historyserver/19888"
       interval: 5s
       timeout: 3s
       retries: 30
@@ -203,8 +213,7 @@ services:
     - object_data:/data
   spark-master:
     image: bigdata-course-runtime:4.1.0-iceberg
-    build: &id002
-      context: ./runtime
+    pull_policy: never
     environment: &id003
       SPARK_NO_DAEMONIZE: '1'
       PYSPARK_PYTHON: /usr/local/bin/python
@@ -232,13 +241,13 @@ services:
       - CMD
       - python
       - -c
-      - import socket; socket.create_connection(('localhost',7077),2).close()
+      - import socket; socket.create_connection(('spark-master',7077),2).close()
       interval: 5s
       timeout: 3s
       retries: 30
   spark-worker:
     image: bigdata-course-runtime:4.1.0-iceberg
-    build: *id002
+    pull_policy: never
     environment: *id003
     volumes: *id004
     profiles:
@@ -253,7 +262,8 @@ services:
         condition: service_healthy
   jupyter:
     image: bigdata-course-runtime:4.1.0-iceberg
-    build: *id002
+    build:
+      context: ./runtime
     environment: *id003
     volumes:
     - notebook_workspace:/workspace
@@ -347,6 +357,7 @@ services:
       retries: 60
   hiveserver2:
     image: bigdata-course-hive:4.1.0
+    pull_policy: never
     platform: linux/amd64
     profiles: *id006
     volumes:
@@ -365,7 +376,7 @@ services:
       metastore:
         condition: service_healthy
       resourcemanager:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test:
       - CMD-SHELL

@@ -27,6 +27,7 @@ demo:
 	$(MAKE) up
 	$(MAKE) seed
 	$(MAKE) wordcount
+	$(MAKE) ftgo-revenue
 	$(MAKE) pi
 	$(MAKE) status
 	$(MAKE) blocks
@@ -38,3 +39,11 @@ hdfs-up hdfs-prepare hdfs-inspect hdfs-report hdfs-replicate hdfs-verify hdfs-fa
 hdfs-down:
 	$(MAKE) -C .. hadoop-down
 yarn-up: up
+
+.PHONY: doctor logs
+doctor logs:
+	$(MAKE) -C .. $@
+
+.PHONY: ftgo-revenue ftgo-verify
+ftgo-revenue ftgo-verify:
+	$(MAKE) -C .. $@

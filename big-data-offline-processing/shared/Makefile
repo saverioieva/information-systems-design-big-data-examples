@@ -12,14 +12,15 @@ notebook:
 	$(COMPOSE) up -d --build --wait jupyter
 hadoop-up:
 	$(COMPOSE) build datanode1
-	ENABLE_YARN=true $(COMPOSE) up -d --no-build namenode resourcemanager datanode1 datanode2 datanode3
+	ENABLE_YARN=true $(COMPOSE) up -d --wait --wait-timeout 240 namenode resourcemanager
+	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3
 	$(COMPOSE) exec -T datanode1 java -version
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 300 bash -ec 'for i in $$(seq 1 90); do timeout 10 /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
-	$(HADOOP) bash -s < scripts/wait_yarn.sh
+	$(HADOOP) timeout 240 bash -s < scripts/wait_yarn.sh
 	$(HDFS) dfs -mkdir -p /tmp /user/hive /warehouse /mr-history/tmp /mr-history/done
 	$(HDFS) dfs -chmod 1777 /tmp
-	$(COMPOSE) up -d --wait historyserver
+	$(COMPOSE) up -d --wait --wait-timeout 240 historyserver
 hadoop-down:
 	$(COMPOSE) stop historyserver resourcemanager datanode1 datanode2 datanode3 namenode
 storage-up:
@@ -28,7 +29,7 @@ storage-up:
 	$(PY) -m scripts.s3_tools wait
 compute-up:
 	$(MAKE) notebook
-	$(COMPOSE) up -d --build --scale spark-worker=$(WORKERS) spark-master spark-worker
+	$(COMPOSE) up -d --no-build --scale spark-worker=$(WORKERS) spark-master spark-worker
 	$(PY) -m scripts.wait_spark $(WORKERS)
 compute-down:
 	$(COMPOSE) stop spark-worker spark-master
@@ -60,8 +61,8 @@ worker-failure:
 	$(COMPOSE) stop datanode1
 recover:
 	$(COMPOSE) start datanode1
-	$(HADOOP) bash -s < scripts/wait_yarn.sh
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 240 bash -s < scripts/wait_yarn.sh
+	$(HADOOP) timeout 300 bash -ec 'for i in $$(seq 1 90); do timeout 10 /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 run-job:
 	$(PY) -m scripts.compute_job
 inspect-storage:
@@ -118,7 +119,7 @@ config:
 hdfs-up:
 	$(COMPOSE) build datanode1
 	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3
-	$(HADOOP) bash -ec 'for i in $$(seq 1 90); do /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
+	$(HADOOP) timeout 300 bash -ec 'for i in $$(seq 1 90); do timeout 10 /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 
 # Run core integration checks sequentially to limit peak memory.
@@ -136,6 +137,8 @@ smoke-all:
 	$(MAKE) hive-down
 	$(MAKE) spark-hdfs-up WORKERS=$(WORKERS)
 	$(MAKE) smoke-spark-hdfs
+	$(MAKE) seed-s3 COUNT=$(COUNT)
+	$(MAKE) rdd-analytics BACKEND=both
 	$(MAKE) hadoop-down
 	$(MAKE) storage-up
 	$(MAKE) seed-s3 COUNT=$(COUNT)
@@ -161,3 +164,24 @@ hive-s3-setup:
 	$(PY) -m scripts.hive_s3 setup
 smoke-hive-s3:
 	$(PY) -m scripts.hive_s3 smoke
+
+# Read-only diagnostics; stopped optional services are not errors.
+.PHONY: doctor
+doctor:
+	docker version
+	docker compose version
+	docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}'
+	$(COMPOSE) config --quiet
+	$(COMPOSE) ps -a
+	@for service in namenode resourcemanager historyserver; do \
+	  if $(COMPOSE) ps --status running --services | grep -qx "$$service"; then \
+	    $(COMPOSE) exec -T "$$service" bash -ec 'hostname; timeout 5 getent hosts "$$(hostname)"' || exit 1; \
+	  fi; \
+	done
+	@if $(COMPOSE) ps --status running --services | grep -qx namenode; then $(HADOOP) timeout 20 /opt/hadoop/bin/hdfs dfsadmin -report; fi
+	@if $(COMPOSE) ps --status running --services | grep -qx resourcemanager; then $(HADOOP) timeout 20 /opt/hadoop/bin/yarn node -list -all; fi
+
+BACKEND ?= hdfs
+.PHONY: rdd-analytics
+rdd-analytics:
+	$(PY) -m scripts.rdd_analytics --backend $(BACKEND)

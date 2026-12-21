@@ -29,3 +29,19 @@ other project volumes. Export any work you want to keep before resetting.
 Scripts and configuration remain read-only; generated datasets retain their
 existing shared writable bind mount for HDFS ingestion. Notebook edits and
 outputs do not modify the Git-tracked originals.
+
+## Startup diagnostics and regression checks
+
+- Run `make doctor` from a lab to inspect the shared stack without starting or deleting services. Optional stopped services are expected; inspect the reported status and health.
+- ResourceManager startup waits for hostname resolution and its RPC port before workers start. HistoryServer checks its Docker service address; its bind host remains `0.0.0.0`.
+- If ResourceManager exits with `UnknownHostException`, recreate only that service from the shared Compose directory: `ENABLE_YARN=true docker compose --profile hadoop up -d --force-recreate --no-deps resourcemanager`. Then retry the lab's `make up`.
+- Run the existing `make smoke-all` from the module root on a dedicated teaching stack. It runs real jobs and stops services at the end; it is not a read-only diagnostic. Repeat after a normal shutdown to check reuse of existing volumes.
+- `down` preserves named volumes; `reset` deletes them, including notebook workspaces. Do not reset to fix a DNS or health-check failure.
+- Notebook originals are read-only; existing working copies are intentionally preserved across restarts. To test isolation, edit a working copy in JupyterLab, restart it, and verify both persistence and an unchanged original with `git diff -- '*.ipynb'`.
+- S3A compatibility must be verified by running the relevant Hive/Spark smoke tests, not merely by validating Compose syntax.
+
+Shared runtime images have a single build owner (`jupyter`); use the Makefile startup targets rather than building consumer services directly. Consumers use local images only.
+
+## Hadoop FTGO exercise
+
+The three DataNode/NodeManager containers share a Python-enabled Hadoop image built once by `datanode1`. The chapter Makefile builds it before starting workers. `make ftgo-revenue` runs Hadoop Streaming over the seeded HDFS CSV files and verifies per-restaurant totals using WebHDFS. The new notebooks (03–07) inspect live services; 00 remains theoretical capacity planning. No Docker socket is exposed to Jupyter.

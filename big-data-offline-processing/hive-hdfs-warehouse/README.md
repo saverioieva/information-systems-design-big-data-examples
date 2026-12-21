@@ -281,3 +281,7 @@ storage, including partitioned ORC and Parquet tables and a
 comparison with HDFS, see [Hive Object Storage](../hive-object-storage/).
 
 For the separate interoperability experiment after Spark SQL, see [Hive and Spark Shared Catalog](../hive-spark-shared-catalog/).
+
+### Infrastructure diagnostics
+
+Run `make doctor` to inspect Docker resources, Compose configuration, service status, and Hadoop hostname resolution (when running). `make logs` shows recent shared-stack logs. These commands do not start services or delete data. See the [shared infrastructure guide](../shared/README.md) for restart and smoke-test guidance.

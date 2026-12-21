@@ -27,3 +27,7 @@ demo:
 	$(MAKE) compute-down
 	$(MAKE) verify-report
 	$(MAKE) inspect
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C .. $@

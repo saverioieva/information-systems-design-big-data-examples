@@ -14,3 +14,7 @@ notebook:
 down:
 	$(MAKE) -C ../shared hive-down
 
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C ../shared $@

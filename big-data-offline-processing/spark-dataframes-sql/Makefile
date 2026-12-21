@@ -15,3 +15,7 @@ notebook:
 	$(MAKE) -C ../shared run-notebook NOTEBOOK=05-spark-dataframes.ipynb
 down:
 	$(MAKE) -C ../shared down
+
+.PHONY: doctor status logs
+doctor status logs:
+	$(MAKE) -C ../shared $@
