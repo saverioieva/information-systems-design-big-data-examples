@@ -45,3 +45,9 @@ Shared runtime images have a single build owner (`jupyter`); use the Makefile st
 ## Hadoop FTGO exercise
 
 The three DataNode/NodeManager containers share a Python-enabled Hadoop image built once by `datanode1`. The chapter Makefile builds it before starting workers. `make ftgo-revenue` runs Hadoop Streaming over the seeded HDFS CSV files and verifies per-restaurant totals using WebHDFS. The new notebooks (03–07) inspect live services; 00 remains theoretical capacity planning. No Docker socket is exposed to Jupyter.
+
+## Downloading HDFS files from the browser
+
+Open [NameNode UI](http://localhost:9870), choose **Utilities → Browse the file system**, select a file and click **Download**. The browser gateway forwards WebHDFS redirects to the appropriate DataNode on the same origin. Internal clients continue to use `namenode:9870`. The DataNode HTTP interfaces are also published on localhost ports 9864, 9865 and 9866 respectively (internal HTTP ports 19864–19866). These are not HDFS RPC or block-transfer ports.
+
+After updating Compose, rerun the usual HDFS or Hadoop startup target to recreate the affected containers. No volume reset is required. Only run one of the two chapter stacks at a time because they share host ports. The HTTP endpoints are for the isolated local teaching environment, not production exposure.

@@ -48,7 +48,7 @@ notebook:
 hadoop-up:
 	$(COMPOSE) build datanode1
 	ENABLE_YARN=true $(COMPOSE) up -d --wait --wait-timeout 240 namenode resourcemanager
-	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3
+	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3 hdfs-browser
 	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 	$(HADOOP) timeout 240 bash -s < shared/scripts/wait_yarn.sh
@@ -56,7 +56,7 @@ hadoop-up:
 	$(HDFS) dfs -chmod 1777 /tmp
 	$(COMPOSE) up -d --wait --wait-timeout 240 historyserver
 hadoop-down:
-	$(COMPOSE) stop historyserver resourcemanager datanode1 datanode2 datanode3 namenode
+	$(COMPOSE) stop hdfs-browser historyserver resourcemanager datanode1 datanode2 datanode3 namenode
 storage-up:
 	$(COMPOSE) up -d seaweedfs
 	$(MAKE) notebook
@@ -128,7 +128,7 @@ config:
 hdfs-up:
 	$(COMPOSE) build datanode1
 	$(COMPOSE) stop historyserver resourcemanager
-	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3
+	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3 hdfs-browser
 	$(HADOOP) timeout 300 bash -s -- 3 < shared/scripts/wait_hdfs.sh
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 

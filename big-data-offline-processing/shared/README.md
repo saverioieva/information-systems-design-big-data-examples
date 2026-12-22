@@ -47,3 +47,9 @@ Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) after starting th
 - S3A compatibility must be verified by running the relevant Hive/Spark smoke tests, not merely by validating Compose syntax.
 
 The shared Spark runtime image has a single build owner (`jupyter`); use the Makefile startup targets rather than building consumer services directly. Consumers use local images only.
+
+## Downloading HDFS files from the browser
+
+Open [NameNode UI](http://localhost:9870), choose **Utilities → Browse the file system**, select a file and click **Download**. The browser gateway forwards WebHDFS redirects to the appropriate DataNode on the same origin. Internal clients continue to use `namenode:9870`. The DataNode HTTP interfaces are also published on localhost ports 9864, 9865 and 9866 respectively (internal HTTP ports 19864–19866). These are not HDFS RPC or block-transfer ports.
+
+After updating Compose, rerun the usual HDFS or Hadoop startup target to recreate the affected containers. No volume reset is required. Only run one of the two chapter stacks at a time because they share host ports. The HTTP endpoints are for the isolated local teaching environment, not production exposure.

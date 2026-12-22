@@ -13,7 +13,7 @@ notebook:
 hadoop-up:
 	$(COMPOSE) build datanode1
 	ENABLE_YARN=true $(COMPOSE) up -d --wait --wait-timeout 240 namenode resourcemanager
-	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3
+	ENABLE_YARN=true $(COMPOSE) up -d --no-build datanode1 datanode2 datanode3 hdfs-browser
 	$(COMPOSE) exec -T datanode1 java -version
 	$(HADOOP) timeout 300 bash -ec 'for i in $$(seq 1 90); do timeout 10 /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
@@ -22,7 +22,7 @@ hadoop-up:
 	$(HDFS) dfs -chmod 1777 /tmp
 	$(COMPOSE) up -d --wait --wait-timeout 240 historyserver
 hadoop-down:
-	$(COMPOSE) stop historyserver resourcemanager datanode1 datanode2 datanode3 namenode
+	$(COMPOSE) stop hdfs-browser historyserver resourcemanager datanode1 datanode2 datanode3 namenode
 storage-up:
 	$(COMPOSE) up -d seaweedfs
 	$(MAKE) notebook
@@ -118,7 +118,7 @@ config:
 .PHONY: hdfs-up
 hdfs-up:
 	$(COMPOSE) build datanode1
-	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3
+	ENABLE_YARN=false $(COMPOSE) up -d --no-build namenode datanode1 datanode2 datanode3 hdfs-browser
 	$(HADOOP) timeout 300 bash -ec 'for i in $$(seq 1 90); do timeout 10 /opt/hadoop/bin/hdfs dfsadmin -report | grep -q "Live datanodes (3)" && exit 0; sleep 2; done; exit 1'
 	$(HADOOP) timeout 180 /opt/hadoop/bin/hdfs dfsadmin -safemode wait
 
