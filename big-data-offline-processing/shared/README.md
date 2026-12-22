@@ -16,6 +16,22 @@ Scripts and configuration remain read-only; generated datasets retain their
 existing shared writable bind mount for HDFS ingestion. Notebook edits and
 outputs do not modify the Git-tracked originals.
 
+## Choosing an infrastructure path
+
+Use the lab-level Makefiles for the guided exercises. Shared targets below are useful for diagnosis or custom demonstrations; they are alternatives, not a mandatory sequence.
+
+| Shared target | Services / purpose |
+|---|---|
+| `make hive-up` | Hive, HDFS, YARN and JupyterLab |
+| `make hive-s3-up` | Hive stack plus S3 |
+| `make spark-hdfs-up WORKERS=2` | Spark Standalone, HDFS and JupyterLab |
+| `make spark-s3-up WORKERS=2` | Spark Standalone, S3 and JupyterLab |
+| `make hive-spark-up WORKERS=2` | Both SQL engines and shared Hive catalog |
+| `make iceberg-up WORKERS=2` | Spark/S3 plus JDBC catalog database |
+| `make seed-hdfs COUNT=20000` / `make seed-s3 COUNT=20000` | Generate and upload deterministic input |
+
+Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) after starting the selected stack. For deployment-mode experiments use the RDD lab's `make up-deployment` target. Stop active kernels before changing infrastructure. For a comparison of both stores, seed with identical counts and seed values.
+
 ## Hive on object storage
 
 `make hive-s3-up`, `make hive-s3-seed`, `make hive-s3-setup` and `make smoke-hive-s3` support the [Hive S3 lab](../hive-object-storage/). Hive and YARN worker images include version-matched S3A dependencies; the existing HDFS warehouse remains unchanged.
@@ -30,4 +46,4 @@ outputs do not modify the Git-tracked originals.
 - Notebook originals are read-only; existing working copies are intentionally preserved across restarts. To test isolation, edit a working copy in JupyterLab, restart it, and verify both persistence and an unchanged original with `git diff -- '*.ipynb'`.
 - S3A compatibility must be verified by running the relevant Hive/Spark smoke tests, not merely by validating Compose syntax.
 
-Shared runtime images have a single build owner (`jupyter`); use the Makefile startup targets rather than building consumer services directly. Consumers use local images only.
+The shared Spark runtime image has a single build owner (`jupyter`); use the Makefile startup targets rather than building consumer services directly. Consumers use local images only.

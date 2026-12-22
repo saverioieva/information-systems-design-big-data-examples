@@ -2,87 +2,32 @@
 
 Chapter 8 of **Information Systems Design and Big Data** (A.Y. 2026/27). Hands-on HiveQL and PySpark on real distributed services, with JupyterLab as the unified notebook environment. The seven guided labs use a shared Compose stack and the same deterministic FTGO dataset. Each lab has its own entry-point Makefile; start only the required services. Complete [Chapter 7](../fundamentals-big-data-platform/README.md) first.
 
-## What this chapter demonstrates
-
-| Lab | Learning objectives | Slide alignment |
-|---|---|---|
-| [Apache Hive on HDFS](hive-hdfs-warehouse/) | HiveQL, remote metastore, external/managed tables, partitions, buckets, file formats | 2–10 |
-| [Apache Hive on Object Storage](hive-object-storage/) | HiveQL on S3A, external CSV, partitioned ORC/Parquet, HDFS/S3 comparison | Extension to 2–10 |
-| [Spark RDD and Distributed Execution](spark-rdd-fundamentals/) | Local/Standalone/YARN deployment, RDDs, transformations/actions, jobs, stages, shuffle, cache, FTGO revenue, HDFS/S3 comparison | 11–42 |
-| [Spark DataFrames and SQL](spark-dataframes-sql/) | schemas, CSV/JSON/Parquet, Spark SQL, joins, plans, HDFS/S3 | 43–51 |
-| [Hive and Spark Shared Catalog](hive-spark-shared-catalog/) | bidirectional catalog and Parquet interoperability | 52 (optional) |
-| [Modern Data Lakehouse](spark-iceberg-lakehouse/) | Iceberg table format, snapshots, schema evolution | 53 (optional) |
-| [Data Engineering Capstone](data-engineering-capstone/) | raw data to feature-ready Parquet and bounded analysis | 54 (optional) |
-
 ## Quick learning path
 
-Run the following shared infrastructure commands from `shared/` (enter it with `cd shared`). The subdirectories also provide delegated Makefiles and guided READMEs.
+Run commands from the selected lab directory, not from the chapter root. Start one lab at a time; follow its README for prerequisites and notebook order. Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab) immediately after startup and navigate to `<lab-name>/notebooks/`. Run cells individually during lectures.
 
-### 1. Hive
+| Order | Lab | Notebook order | Main experiment |
+|---|---|---|---|
+| 1 | [Hive on HDFS](hive-hdfs-warehouse/) | 01, 02 | External CSV, managed ORC/Parquet, partitioning and bucketing |
+| 2 | [Hive on Object Storage](hive-object-storage/) | 12, 13 | S3A, external columnar tables and HDFS comparison |
+| 3 | [Spark RDD](spark-rdd-fundamentals/) | 00, 03, 14, 04, 15 | Deployment modes, RDDs, FTGO analytics, runtime and storage comparison |
+| 4 | [Spark DataFrames and SQL](spark-dataframes-sql/) | 05, 06, 07, 08 | Schemas, SQL, plans and storage portability |
+| 5 | [Hive and Spark Shared Catalog](hive-spark-shared-catalog/) | 09 | Independent engines sharing metadata and Parquet |
+| 6 | [Iceberg Lakehouse](spark-iceberg-lakehouse/) | 10 | Snapshots, schema evolution and time travel |
+| 7 | [FTGO Capstone](data-engineering-capstone/) | 11 | Data quality and reusable analytical features |
 
-```bash
-make hive-up
-make seed-hdfs COUNT=20000
-make hive-setup
-make smoke-hive
-# open JupyterLab, run notebooks 01 and 02
-make hive-down
-```
-
-### 1b. Hive with Object Storage
-
-```bash
-make hive-s3-up
-make hive-s3-seed COUNT=20000
-make smoke-hive-s3
-# run notebooks 12 and 13
-make down
-```
-
-See the [Hive object storage lab](hive-object-storage/README.md). HDFS remains
-available for YARN staging and comparison; table data is accessed through S3A.
-
-### 2. Spark with HDFS
+For example, begin with:
 
 ```bash
-make spark-hdfs-up WORKERS=2
-make seed-hdfs COUNT=20000
-make smoke-spark-hdfs
-# open JupyterLab, run notebooks 03 to 07
+cd hive-hdfs-warehouse
+make up
+make seed COUNT=20000
+make setup
 ```
 
-For RDD revenue analytics and the same computation on HDFS and S3, see the [RDD lab](spark-rdd-fundamentals/README.md#controlled-hdfs-versus-s3-experiment).
+Open notebook 01, then 02. Follow the individual guide for monitoring and cleanup. The RDD lab uses `make up-deployment WORKERS=2` for notebook 00; the Iceberg notebook creates its own small dataset. Storage comparison notebooks require both stores seeded identically. Do not run every alternative startup command in succession.
 
-### 3. Spark with S3
-
-```bash
-make spark-s3-up WORKERS=2
-make seed-s3 COUNT=20000
-make smoke-spark-s3
-# run notebook 08 for HDFS/S3 comparison (both stores must be up)
-# stop Hadoop if only using S3 next
-make hadoop-down
-make test
-make down
-```
-
-### 4. Shared Hive catalog (after Spark SQL)
-
-```bash
-make hive-spark-up WORKERS=2
-make seed-hdfs COUNT=20000
-make smoke-hive-spark
-# run notebook 09
-make down
-```
-
-See [the shared catalog lab](hive-spark-shared-catalog/README.md#quick-learning-path) for the bidirectional experiment. This is shared metadata and storage, not Hive executing on Spark.
-
-### 5. Optional extensions
-
-Follow the [Iceberg lab](spark-iceberg-lakehouse/README.md) (notebook 10) and the [capstone](data-engineering-capstone/README.md) (notebook 11) from their own directories. Each guide specifies startup, seeding, tests and cleanup.
-
-Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), navigate to the selected lab directory and its `notebooks/` subdirectory and execute each selected notebook cell by cell. **Use one Spark kernel/application at a time**: run the cleanup cell with `spark.stop()` where provided, or stop the session explicitly; shut down the kernel before opening the next one, especially the Iceberg notebook. Headless execution: `make run-notebook NOTEBOOK=03-spark-rdd.ipynb` (requires the corresponding services and seeded dataset). Outputs are written to `/tmp` inside the notebook container, not committed to the repository.
+Stop Spark sessions and shut down kernels before switching notebooks. Use `make -C ../shared down` from a lab to stop the entire chapter stack between labs when resources are limited; volumes are preserved. Headless execution and smoke tests are separate from the interactive learning path.
 
 ## Requirements and services
 
@@ -121,7 +66,7 @@ flowchart LR
   SP -. optional Iceberg catalog .-> C[(Catalog PostgreSQL)]
 ```
 
-The notebook is the Python driver in Spark client mode. Executors use the same Python/Spark runtime in separate containers. The standard Spark notebooks use temporary views. The shared-catalog experiment explicitly enables Hive support and connects directly to the remote Metastore; HiveServer2 is independent of Spark. Iceberg uses a separate JDBC catalog and HadoopFileIO via S3A.
+In interactive Spark client mode the notebook hosts the Python driver. The deployment demo also shows local execution and YARN cluster mode, where the driver runs inside YARN. Executors use the same Python/Spark runtime in separate containers. The standard Spark notebooks use temporary views. The shared-catalog experiment explicitly enables Hive support and connects directly to the remote Metastore; HiveServer2 is independent of Spark. Iceberg uses a separate JDBC catalog and HadoopFileIO via S3A.
 
 ## Technology stack
 

@@ -2,6 +2,18 @@
 
 Part of [Chapter 8 — Distributed Data Processing and Analytics](../README.md). Run shell commands from this lab directory unless otherwise indicated.
 
+## Quick Start
+
+<a id="quick-learning-path"></a>
+
+```bash
+make up
+make seed COUNT=20000
+make setup
+```
+
+Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), navigate to `hive-hdfs-warehouse/notebooks/` and run [01-hive-fundamentals.ipynb](notebooks/01-hive-fundamentals.ipynb), followed by [02-hive-storage-formats.ipynb](notebooks/02-hive-storage-formats.ipynb). The second notebook creates the format tables itself; there is no need to run `make formats` beforehand. Run cells individually. Keep the HDFS, YARN and JobHistory interfaces listed below open. Close the first notebook connection before starting the second. Alternatively, use Beeline and the SQL examples below. Run `make test` separately to verify the source data.
+
 ## Learning objectives
 
 - Separate SQL clients, query execution, metadata management and distributed storage.
@@ -9,17 +21,6 @@ Part of [Chapter 8 — Distributed Data Processing and Analytics](../README.md).
 - Execute joins and aggregations using HiveQL and inspect distributed execution on YARN.
 - Compare external and managed tables, CSV, ORC and Parquet, partitioning and bucketing.
 - Observe partition pruning and validate analytical results against the source dataset.
-
-## Quick learning path
-
-```bash
-make up
-make seed COUNT=20000
-make setup
-make test
-```
-
-Open [JupyterLab](http://localhost:8888/lab?token=bigdata-lab), navigate to `hive-hdfs-warehouse/notebooks/` and run [01-hive-fundamentals.ipynb](notebooks/01-hive-fundamentals.ipynb), followed by [02-hive-storage-formats.ipynb](notebooks/02-hive-storage-formats.ipynb). The second notebook creates the format tables itself; there is no need to run `make formats` beforehand. Alternatively, use Beeline and the SQL examples below.
 
 ## 1. Architecture
 
@@ -156,6 +157,8 @@ flowchart LR
 While the query runs, inspect the ResourceManager UI; after completion inspect JobHistory for map/reduce tasks, counters and elapsed times. Use `make -C ../shared yarn-status` for a CLI summary.
 
 ## 6. Managed tables and storage formats
+
+Open [02-hive-storage-formats.ipynb](notebooks/02-hive-storage-formats.ipynb) after notebook 01. Inspect the raw HDFS directory before executing the writes, then compare the warehouse layout afterward.
 
 Run notebook 02 or, for SQL-only preparation, `make formats`. Both execute [02-formats.sql](../shared/hive/sql/02-formats.sql), which drops and recreates only the three lab-owned managed tables. Do not run both unnecessarily.
 
