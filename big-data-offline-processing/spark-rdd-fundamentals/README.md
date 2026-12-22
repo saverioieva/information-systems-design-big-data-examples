@@ -15,9 +15,14 @@ make up-deployment WORKERS=2
 ```
 
 Open JupyterLab and run each of the four sections separately. No seed is required.
-Each section submits the same Python program in a fresh process, so SparkContext
-configuration cannot leak between runs. The notebook prints actual driver and
-Python task process hostnames, PIDs, application IDs and partition contents.
+The first three sections explicitly create native `SparkSession.builder` sessions
+with `master("local[4]")`, `master("spark://spark-master:7077")` and `master("yarn")`.
+Inspect the live UI before running each `spark.stop()` cell. Start with a fresh
+kernel; if JVM configuration persists between modes, restart the kernel and rerun
+the imports and the desired section. The final section shows the full native
+`spark-submit --master yarn --deploy-mode cluster` command and retrieves its result.
+No custom submission helper is used in the teaching notebook. It prints actual
+driver and Python task process hostnames, PIDs, application IDs and partition contents.
 
 | Mode | Cluster manager | Driver location | Task location |
 |---|---|---|---|
@@ -46,7 +51,7 @@ The Hadoop worker image now includes managed CPython 3.11 to match Jupyter.
 Allow sufficient Docker memory for both clusters, or start them separately.
 
 `make test-deployment` runs all four submissions without a browser;
-`make notebook-deployment` executes the notebook automatically. Both require
+`make notebook-deployment` executes the notebook automatically (without pauses for UI inspection). Both require
 `make up-deployment` first. The original RDD walkthrough remains Standalone-only.
 
 ## Quick learning path
