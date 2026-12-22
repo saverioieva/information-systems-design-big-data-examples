@@ -57,3 +57,6 @@ volume/
 volume/lib/
 
 *.zip
+
+# Local patch files
+*.patch
