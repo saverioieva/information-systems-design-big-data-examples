@@ -8,13 +8,6 @@ from pathlib import Path
 ROOTS = {'hdfs': 'hdfs://namenode:8020/data/ftgo', 's3': 's3a://raw'}
 
 
-def parse(line):
-    row = next(csv.reader([line]))
-    if row[0] == 'order_id':
-        return []
-    return [(int(row[1]), int(row[4]), row[5])]
-
-
 def expected(root=Path('/workspace/datasets')):
     totals = defaultdict(int)
     count = 0
@@ -31,6 +24,12 @@ def expected(root=Path('/workspace/datasets')):
 
 
 def analyze(sc, backend):
+    def parse(line):
+        row = next(csv.reader([line]))
+        if row[0] == 'order_id':
+            return []
+        return [(int(row[1]), int(row[4]), row[5])]
+
     root = ROOTS[backend]
     path = root + ('/documents/' if backend == 'hdfs' else '/documents.txt')
     words = sc.textFile(path).flatMap(lambda s: s.lower().split())

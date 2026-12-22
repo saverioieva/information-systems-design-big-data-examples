@@ -177,3 +177,7 @@ See the [shared infrastructure guide](../shared/README.md) for additional diagno
 - [Apache Spark 4.1.0 RDD Programming Guide](https://spark.apache.org/docs/4.1.0/rdd-programming-guide.html)
 - [Spark Cluster Overview](https://spark.apache.org/docs/4.1.0/cluster-overview.html)
 - [Spark on YARN](https://spark.apache.org/docs/4.1.0/running-on-yarn.html)
+
+### Python functions on executors
+
+The notebooks use explicit `lambda a, b: a + b` reductions and define the CSV parser in the notebook. Python functions imported from a local application package require that package on the executors (for example via `SparkContext.addPyFile` with a ZIP package). The local reference check `expected()` runs only on the driver. The CLI analytics script defines its parser inside the distributed computation setup so it can be serialized by value.

@@ -28,7 +28,7 @@ flowchart LR
  W --> S[(SeaweedFS S3)]
 ```
 
-Spark Standalone manages compute; YARN and HiveServer2 are not required. The session helper in [spark_session.py](../shared/scripts/spark_session.py) configures the native Spark builder, HDFS/S3A access and executor resources. Keep [Spark Master](http://localhost:8080), [Spark Application UI](http://localhost:4040) and [HDFS](http://localhost:9870) open.
+Spark Standalone manages compute; YARN and HiveServer2 are not required. The notebooks show the native SparkSession builder, HDFS/S3A settings, executor resources and explicit CSV schemas. The session helper remains available for automated tests. Keep [Spark Master](http://localhost:8080), [Spark Application UI](http://localhost:4040) and [HDFS](http://localhost:9870) open.
 
 ## Experiment 1 — Schemas and physical formats (notebook 05)
 
